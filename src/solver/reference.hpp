@@ -27,8 +27,20 @@
  own exact discrete equilibrium. On faces between blocks of the SAME level (incl. periodic wraps)
  the reference ghost cells are then made exact copies of the neighbour's reference, which keeps
  the exchange conservative (see capture). Static refinement only for now: blocks created later by AMR
- would need a reference built on the fly (M3b.5).
+ would need a reference built on the fly.
+
+ Refinement: prolonging the full state (minmod slopes of rho and E) gives children that are
+ not the fine level's equilibrium; in a stratified atmosphere the error is a grid-scale O(dx^2) pressure
+ noise (|v|/cs ~ 1e-3 after a regrid, enough to make the contrast criterion refine everything).
+ prolong_on_reference instead prolongs the deviation and takes the sub-cell structure from the new fine
+ reference:  U_child = U_ref,child - <U_ref,child>_quartet + U_ref,parent + P(delta_parent).
+ Each quartet still averages exactly to its parent cell (mass, momentum, energy conserved); at rest the
+ children differ from the fine equilibrium only by the smooth offset U_ref,parent - <U_ref,child>,
+ O(dx^2) relative: the price of conservation (exact balance and exact conservation exclude each other).
+ Derefinement needs no change: averaging the children's deviation and correcting by the same offset is
+ exactly the plain average of the children.
 */
+
 class ReferenceEquilibrium{
 public:
   //rho and p of every cell (ghost cells included) of the current state
@@ -43,6 +55,10 @@ public:
   void begin_regrid(Mesh& mesh, const View3D& phi_old);
   void end_regrid(Mesh& mesh, Real gamma, const View3D& phi_new, const WBEquilibrium& eq,
                   const std::function<void()>& initial_into_next);
+
+  //after end_regrid: the interior of blocks created by refinement, from the parent's old state old_data
+  //(slot-indexed like before the regrid): reference + prolonged deviation, conservative per parent cell
+  void prolong_on_reference(Mesh& mesh, Real gamma, const View4D& old_data);
 
   Real compare_with_initial(Mesh& mesh, Real gamma, const std::function<void()>& initial_into_next);
   Real check_reset_ghosts(Mesh& mesh, const View3D& phi, const WBEquilibrium& eq);

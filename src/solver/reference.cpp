@@ -236,6 +236,70 @@ void ReferenceEquilibrium::end_regrid(Mesh& mesh, Real gamma, const View3D& phi_
   sync_same_level_ghosts(mesh, gamma);
 }
 
+namespace {
+  //the reference's conserved variable k at (b, i, j): rho, no momentum, p/(gamma - 1)
+  KOKKOS_INLINE_FUNCTION
+  Real ref_cons(const View3D& rho, const View3D& p, int b, int i, int j, int k, Real gm1){
+    if(k == IDN) return rho(b, i, j);
+    if(k == IEN) return p(b, i, j)/gm1;
+    return 0.0;
+  }
+}
+
+//children of refined blocks: reference + minmod-prolonged deviation, shifted per quartet to the parent's mean
+void ReferenceEquilibrium::prolong_on_reference(Mesh& mesh, Real gamma, const View4D& old_data){
+  const int n_active = mesh.num_active_blocks();
+  if(n_active == 0) return;
+  const int ng = mesh.inputs().nghost, nx1 = mesh.inputs().nx1_block, nx2 = mesh.inputs().nx2_block;
+  //per new block: the parent's old slot (-1: not created by refinement) and the child's quadrant
+  Kokkos::View<int*[3], MemorySpace> plan("prolong_plan", n_active);
+  auto h_plan = Kokkos::create_mirror_view(plan);
+  bool any = false;
+  const auto& blocks = mesh.blocks();
+  for(int b = 0; b < n_active; ++b){
+    const LogicalLocation loc = blocks[b]->loc;
+    h_plan(b, 0) = -1;
+    bool kept = false;
+    for(size_t o = 0; o < old_locs_.size() && !kept; ++o) kept = old_locs_[o] == loc;
+    if(kept || loc.level == 0) continue;
+    const LogicalLocation par = loc.Parent();
+    for(size_t o = 0; o < old_locs_.size(); ++o){
+      if(old_locs_[o] == par){
+        h_plan(b, 0) = old_slots_[o];
+        h_plan(b, 1) = (int)(loc.lx1 & 1);
+        h_plan(b, 2) = (int)(loc.lx2 & 1);
+        any = true;
+      }
+    }
+  }
+  if(!any) return;
+  Kokkos::deep_copy(plan, h_plan);
+  View4D U = mesh.get_data_view();
+  const View3D rho = rho_, p = p_, rho_o = rho_old_, p_o = p_old_;
+  const Real gm1 = gamma - 1.0;
+  Kokkos::parallel_for("ProlongOnReference",
+    Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, ng, ng}, {n_active, ng + nx1, ng + nx2}),
+    KOKKOS_LAMBDA(const int b, const int i, const int j){
+      const int s = plan(b, 0);
+      if(s < 0) return;
+      const int li = i - ng, lj = j - ng;
+      const int ci = ng + plan(b, 1)*(nx1/2) + li/2, cj = ng + plan(b, 2)*(nx2/2) + lj/2;
+      const int i0 = ng + 2*(li/2), j0 = ng + 2*(lj/2);
+      const Real oi = (li%2 == 0) ? -0.25 : 0.25, oj = (lj%2 == 0) ? -0.25 : 0.25;
+      for(int k = 0; k < (int)NVAR; ++k){
+        const Real dc = old_data(s, ci, cj, k) - ref_cons(rho_o, p_o, s, ci, cj, k, gm1);
+        const Real dl = old_data(s, ci - 1, cj, k) - ref_cons(rho_o, p_o, s, ci - 1, cj, k, gm1);
+        const Real dr = old_data(s, ci + 1, cj, k) - ref_cons(rho_o, p_o, s, ci + 1, cj, k, gm1);
+        const Real db = old_data(s, ci, cj - 1, k) - ref_cons(rho_o, p_o, s, ci, cj - 1, k, gm1);
+        const Real dt = old_data(s, ci, cj + 1, k) - ref_cons(rho_o, p_o, s, ci, cj + 1, k, gm1);
+        const Real avg = 0.25*(ref_cons(rho, p, b, i0, j0, k, gm1) + ref_cons(rho, p, b, i0 + 1, j0, k, gm1) +
+                               ref_cons(rho, p, b, i0, j0 + 1, k, gm1) + ref_cons(rho, p, b, i0 + 1, j0 + 1, k, gm1));
+        U(b, i, j, k) = ref_cons(rho, p, b, i, j, k, gm1) - avg + ref_cons(rho_o, p_o, s, ci, cj, k, gm1) + dc
+                      + oi*minmod(dc - dl, dr - dc) + oj*minmod(dc - db, dt - dc);
+      }
+    });
+}
+
 //here we compare the current state against the initial state as a reference check
 Real ReferenceEquilibrium::compare_with_initial(Mesh& mesh, Real gamma, const std::function<void()>& initial_into_next){
   const int n_active = mesh.num_active_blocks();

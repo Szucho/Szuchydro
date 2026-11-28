@@ -21,6 +21,11 @@
  built separately for every refinement level (its own cell spacing),
  starting from gas_rho0 at the first cell centre of the domain along s.
  Exact for any T profile :D
+ Anchoring at the edge: before, each level started from gas_rho0 at its OWN first cell
+ centre, so the levels' equilibria differed by a factor ~ exp(-(ds_coarse - ds_fine)/(2H)) everywhere
+ (0.8% for H = 1, ds = 1/32). Static refinement did not notice (each level balances itself), but a block
+ created by AMR inherits the coarse state on top of a fine reference and started to move (|v|/cs ~ 1e-3).
+ Now the levels differ only by their O(ds^2) discretisation errors.
 
  Optional pressure perturbation: p *= 1 + atm_pert exp(-r^2/(2 atm_pert_sigma^2)) around
  (atm_pert_x, atm_pert_y), for testing that small disturbances propagate on top of the equilibrium.
@@ -69,6 +74,8 @@ void ProblemAtmosphere(Mesh& mesh, const SimParams& par, ProblemHooks& hooks){
     std::vector<Real> p(N + 2*ng);
     auto sj = [&](int j){ return smin + (j + 0.5)*ds; };
     p[ng] = rho0*T_of(sj(0));
+    const Real dphi0 = phi_s(sj(0)) - phi_s(smin); //half cell from the edge to the first centre
+    p[ng] = rho0*T_of(smin)*(1.0 - dphi0/(2.0*T_of(smin)))/(1.0 + dphi0/(2.0*T_of(sj(0))));
     for(int j = 0; j < N + ng - 1; ++j){       //upwards
       const Real dphi = phi_s(sj(j + 1)) - phi_s(sj(j));
       p[ng + j + 1] = p[ng + j]*(1.0 - dphi/(2.0*T_of(sj(j))))/(1.0 + dphi/(2.0*T_of(sj(j + 1))));

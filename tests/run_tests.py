@@ -25,6 +25,8 @@ Physics problems checks:
     wb_smr_pulse        a pulse crossing a refined band: mass exactly conserved
     wb_amr_rest         AMR + well_balanced at rest: nothing refines, at rest to machine precision
     wb_amr_pulse        a pulse followed by AMR (linear and isothermal): mass exact, close to the uniform run
+    wb_amr_pulse_far    the pulse until AMR creates blocks away from it: the far field stays at rest, no runaway
+                        refinement; also with everything refined near rest (regression, found in M3-T.5)
     wb_amr_reset_pulse  the same with a reference reset (closure for new blocks afterwards)
     wb_reset_smr / wb_reset_pointmass   a reset of an exact equilibrium with static refinement stays exact
     wb_amr_refcheck     self-check: after every regrid, every block's reference equals the initial condition
@@ -531,6 +533,55 @@ def test_wb_smr_integrators(exe, workdir):
         rho, u, v, p = primitives(Q, 1.4)
         mach = float(np.max(np.hypot(u, v)/np.sqrt(1.4*p/rho)))
         res.check(f"max |v|/cs ({integ})", mach, mach < 1e-12, "< 1e-12")
+    return res
+
+def far_field_motion(frames, gamma, y0, dist):
+    """max |v|/cs over all snapshots in the rows farther than dist from y = y0"""
+    worst = 0.0
+    for fr in frames:
+        x, y, Q = stitch(fr)
+        rho, u, v, p = primitives(Q, gamma)
+        sp = np.hypot(u, v)/np.sqrt(gamma*p/rho)
+        far = np.abs(y - y0) > dist
+        if np.any(far):
+            worst = max(worst, float(np.max(sp[:, far])))
+    return worst
+
+
+def test_wb_amr_pulse_far(exe, workdir):
+    """New AMR blocks away from a pulse must stay in equilibrium. Before the fix every level's atmosphere
+    started at its own first cell centre (levels 0.8% apart) and refinement prolonged the full state:
+    new blocks moved at |v|/cs ~ 1e-3 and the contrast criterion then refined the whole domain."""
+    name = "wb_amr_pulse_far"
+    res = Result(name)
+    res.runtime, res.outdir = 0.0, None
+    stress = ["atm_pert 1e-10", "amr_refine_tol 1e-15", "amr_derefine_tol 1e-16"]
+    runs = {}
+    for tag, extra in [("pulse", []), ("stress", stress), ("iso", ["wb_equilibrium isothermal"]),
+                       ("iso_uniform", ["wb_equilibrium isothermal", "use_amr 0"])]:
+        frames = run_frames(exe, name, extra, workdir, res)
+        if frames is None:
+            return res
+        runs[tag] = frames
+    f = runs["pulse"]
+    far = far_field_motion(f, 1.4, 2.0, 0.8)
+    res.check("pulse: far field |v|/cs (|y - 2| > 0.8, all snapshots)", far, far < 1e-5, "< 1e-5")
+    nb = len(f[-1][1])
+    top = sum(1 for b in f[-1][1] if b[0] == 2)
+    res.check("pulse: finest-level blocks / all blocks at the end", top/nb, top/nb < 0.5, "< 0.5")
+    dm = abs(totals(f[-1])[0]/totals(f[0])[0] - 1)
+    res.check("pulse: mass conservation |dM|/M", dm, dm < 1e-12, "< 1e-12")
+    f = runs["stress"]
+    top = min(sum(1 for b in fr[1] if b[0] == 2) for fr in f[-1:])
+    res.check("near rest, refine everything: all blocks at level 2",
+              int(top == len(f[-1][1])), top == len(f[-1][1]), "= 1")
+    far = far_field_motion(f, 1.4, 2.0, -1.0)
+    res.check("near rest, refine everything: max |v|/cs", far, far < 6e-5, "< 6e-5")
+    dm = abs(totals(f[-1])[0]/totals(f[0])[0] - 1)
+    res.check("near rest, refine everything: mass |dM|/M", dm, dm < 1e-12, "< 1e-12")
+    fa = far_field_motion(runs["iso"], 1.4, 2.0, 0.8)
+    fu = far_field_motion(runs["iso_uniform"], 1.4, 2.0, 0.8)
+    res.check("isothermal: far field AMR / uniform", fa/fu, fa/fu < 2.0, "< 2")
     return res
 
 def test_wb_amr_pulse(exe, workdir):
@@ -1108,6 +1159,8 @@ def test_case(exe, name, workdir):
         return test_invalid_amr_criterion(exe, workdir)
     if name == "wb_amr_pulse":
         return test_wb_amr_pulse(exe, workdir)
+    if name == "wb_amr_pulse_far":
+        return test_wb_amr_pulse_far(exe, workdir)
     if name == "wb_smr_integrators":  # runs its case with euler and rk2
         return test_wb_smr_integrators(exe, workdir)
     if name == "wb_pointmass_integrators":  # runs its case with euler and rk2
@@ -1608,7 +1661,7 @@ ALL = ["sod_uniform", "sod_smr", "sod_amr", "sod_amr_level2",
        "turb_solenoidal_vl2", "wb_pointmass_iso", "wb_pointmass_poly", "wb_pointmass_linear",
        "wb_pointmass_integrators", "wb_pointmass_pert", "invalid_wb_equilibrium",
        "wb_smr_hband", "wb_smr_vband", "wb_smr_tjump", "wb_smr_nested", "wb_smr_pointmass",
-       "wb_smr_integrators", "wb_smr_pulse", "wb_amr_rest", "wb_amr_pulse", "wb_amr_reset_pulse",
+       "wb_smr_integrators", "wb_smr_pulse", "wb_amr_rest", "wb_amr_pulse", "wb_amr_pulse_far", "wb_amr_reset_pulse",
        "wb_reset_smr", "wb_reset_pointmass", "wb_amr_refcheck", "amr_criterion_select",
        "amr_crit_vorticity", "amr_crit_hook", "invalid_amr_criterion", "hydrostatic_wall_mass_pm",
        "hydrostatic_wall_mass_poly", "hydrostatic_wall_mass_atm", "hydrostatic_wall_reflection",

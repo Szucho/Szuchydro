@@ -470,6 +470,7 @@ int main(int argc, char* argv[]){
           };
           if(use_reference){
             reference.end_regrid(mesh, par.gamma, potential.view(), par.wb_eq, initial_into_next);
+            reference.prolong_on_reference(mesh, par.gamma, old_data); //refined blocks: balanced and conservative
             if(par.wb_reference_check && !reference.was_reset())
               std::cout << "\nwb_reference_check: max relative difference reference vs initial condition = "
                         << reference.compare_with_initial(mesh, par.gamma, initial_into_next) << "\n";
