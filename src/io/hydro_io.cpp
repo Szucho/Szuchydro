@@ -75,6 +75,14 @@ SimParams readParams(const std::string& filename){ //reads in params.txt
   p.viscosity_nu = optd("viscosity_nu", 0.0);
   p.viscosity_bulk = optd("viscosity_bulk", 0.0);
   p.conduction_chi = optd("conduction_chi", 0.0);
+  p.conduction_kappa = optd("conduction_kappa", 0.0);
+  if(p.conduction_kappa < 0.0) throw std::runtime_error("Parameter error: conduction_kappa must be >= 0");
+  if(p.conduction_kappa > 0.0){ //read only with kappa
+    p.conduction_n = optd("conduction_n", 2.5);
+    if(p.conduction_n < 0.0) throw std::runtime_error("Parameter error: conduction_n must be >= 0");
+    if(p.conduction_chi > 0.0)
+      throw std::runtime_error("Parameter error: conduction_chi and conduction_kappa exclude each other");
+  }
   p.hist_interval = opti("hist_interval", 0);
   if(p.hist_interval < 0) throw std::runtime_error("Parameter error: hist_interval must be >= 0 (0 = no history)");
   if(p.viscosity_nu < 0.0 || p.viscosity_bulk < 0.0 || p.conduction_chi < 0.0)
@@ -87,7 +95,8 @@ SimParams readParams(const std::string& filename){ //reads in params.txt
     p.sts_max_stages = opti("sts_max_stages", 50);
     if(p.sts_max_stages < 2) throw std::runtime_error("Parameter error: sts_max_stages must be >= 2");
   }
-  if(p.viscosity_nu > 0.0 || p.viscosity_bulk > 0.0 || p.conduction_chi > 0.0 || p.diffusion_integrator == "rkl2"){
+  if(p.viscosity_nu > 0.0 || p.viscosity_bulk > 0.0 || p.conduction_chi > 0.0 || p.conduction_kappa > 0.0 ||
+     p.diffusion_integrator == "rkl2"){
     p.cfl_diff = optd("cfl_diff", 0.5);
     if(!(p.cfl_diff > 0.0 && p.cfl_diff <= 1.0))
       throw std::runtime_error("Parameter error: cfl_diff must be in (0, 1]");

@@ -16,6 +16,9 @@
    sound        an acoustic wave travelling in +y      decays as exp(-k^2 (4/3 nu + nu_b + (gamma - 1)chi) t/2)
    sound_standing  the same perturbation at rest       a standing wave: kinetic and internal energy slosh
  A is relative to the sound speed for velocities, and relative for T.
+ For the power-law conductivity, both at constant pressure gas_p0:
+   tlinear      T linear in y from diff_t1 (ymin) to diff_t2 (ymax)   relaxes to T^(n + 1) linear in y
+   hotspot      T = T0 (1 + A exp(-r^2/(2 diff_sigma^2))) around the domain centre
 */
 
 
@@ -27,10 +30,16 @@ void ProblemDiffusionTest(Mesh& mesh, const SimParams& par, ProblemHooks&){
   const int n = (int)s.get_real("diff_n", 1.0);
   const std::string mode = s.get("diff_mode", "shear");
   const bool ok = mode == "shear" || mode == "shear_cos" || mode == "shear_diag" || mode == "entropy" ||
-                  mode == "entropy_cos" || mode == "entropy_diag" || mode == "sound" || mode == "sound_standing";
+                  mode == "entropy_cos" || mode == "entropy_diag" || mode == "sound" ||
+                  mode == "sound_standing" || mode == "tlinear" || mode == "hotspot";
   if(!ok) throw std::runtime_error("Parameter error: unknown diff_mode '" + mode + "'");
   const Real T0 = p0/rho0, cs = std::sqrt(gamma*T0);
   const Real kx = 2.0*M_PI*n/(par.xmax - par.xmin), ky = 2.0*M_PI*n/(par.ymax - par.ymin);
+  const Real t1 = (mode == "tlinear") ? s.get_real("diff_t1") : T0;
+  const Real t2 = (mode == "tlinear") ? s.get_real("diff_t2") : T0;
+  const Real sig = (mode == "hotspot") ? s.get_real("diff_sigma", 0.1) : 1.0;
+  const Real xc = 0.5*(par.xmin + par.xmax), yc = 0.5*(par.ymin + par.ymax);
+
 
   View4D data = mesh.get_data_view();
   auto h = Kokkos::create_mirror_view(data);
@@ -53,6 +62,11 @@ void ProblemDiffusionTest(Mesh& mesh, const SimParams& par, ProblemHooks&){
         if(mode == "shear_diag"){ u = A*cs*std::sin(ph); v = -(kx/ky)*u; }
         if(mode == "entropy" || mode == "entropy_diag") rho = p0/(T0*(1.0 + A*std::sin(ph)));
         if(mode == "entropy_cos") rho = p0/(T0*(1.0 + A*std::cos(ph)));
+        if(mode == "tlinear") rho = p0/(t1 + (t2 - t1)*(y - par.ymin)/(par.ymax - par.ymin));
+        if(mode == "hotspot"){
+          const Real r2 = (x - xc)*(x - xc) + (y - yc)*(y - yc);
+          rho = p0/(T0*(1.0 + A*std::exp(-r2/(2.0*sig*sig))));
+        }
         if(mode == "sound_standing"){ //density/pressure mode at rest: two counter-propagating waves
           const Real d = A*std::sin(ph);
           rho = rho0*(1.0 + d);

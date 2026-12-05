@@ -1038,6 +1038,171 @@ def test_sts(exe, name, workdir):
         return res
     return None
 
+
+def temperature_extremes(frame, gamma):
+    """(max T, min T) of one snapshot, T = p/rho"""
+    x, y, Q = stitch(frame)
+    rho, u, v, p = primitives(Q, gamma)
+    return float(np.max(p/rho)), float(np.min(p/rho))
+
+
+def blast_profile(frames, gamma):
+    """shock distance (outermost |y - 2| with |v|/cs > 0.1 along x = 0.5), peak |v|/cs, max T, and the
+    largest |v|/cs farther than 1.0, 1.2 and 1.4 from the blast centre, in the last snapshot"""
+    x, y, Q = stitch(frames[-1])
+    rho, u, v, p = primitives(Q, gamma)
+    sp = np.hypot(u, v)/np.sqrt(gamma*p/rho)
+    col = sp[np.argmin(np.abs(x - 0.5))]
+    dist = np.abs(y - 2.0)
+    far = [float(np.max(sp[:, dist > d])) for d in (1.0, 1.2, 1.4)]
+    return float(dist[col > 0.1].max()), float(col.max()), float(np.max(p/rho)), far
+
+
+def test_cond(exe, name, workdir):
+    """The composite power-law conduction tests (M3-T.5a, several runs each)."""
+    res = Result(name)
+    res.runtime, res.outdir = 0.0, None
+    k2 = (2.0*np.pi)**2
+    if name == "cond_pl_steady":
+        errs = []
+        for N in (32, 64, 128):
+            f = run_frames(exe, name, [f"Ny {N}"], workdir, res)
+            if f is None:
+                return res
+            x, y, Q = stitch(f[-1])
+            rho, u, v, p = primitives(Q, 1.4)
+            dy, m = 1.0/N, 3.5
+            exact = (1.0 + (2.0**m - 1.0)*(y + 0.5*dy)/(1.0 + dy))**(1.0/m)
+            errs.append(float(np.max(np.abs((p/rho).mean(axis=0) - exact))))
+            if N == 64:
+                res.check("steady T vs exact (T^(n + 1) linear), Ny = 64", errs[-1], errs[-1] < 1e-3, "< 1e-3")
+                vmax = float(np.max(np.abs(v)/np.sqrt(1.4*p/rho)))
+                res.check("steady state at rest, max |v|/cs (Ny = 64)", vmax, vmax < 1e-4, "< 1e-4")
+        order = float(np.log2(errs[1]/errs[2])) if errs[2] > 0.0 else 0.0
+        res.check("order of convergence (Ny 64 -> 128)", order, order >= 1.8, ">= 1.8")
+        return res
+    if name == "cond_pl_mode":
+        rates = []
+        for T0, extra in ((1.0, []), (2.0, ["gas_rho0 0.5", "tf 1.0"])):
+            f = run_frames(exe, name, extra, workdir, res)
+            if f is None:
+                return res
+            exact = 0.007*T0**2.5*k2/((1.0/T0)*3.5)
+            rates.append(decay_rate(f, "s", 1.4))
+            err = abs(rates[-1]/exact - 1.0)
+            res.check(f"entropy-mode rate vs kappa T0^n k^2/(rho0 c_p), T0 = {T0:g}",
+                      err, err < 5e-3, "< 5e-3 (relative)")
+        err = abs(rates[1]/rates[0]/2.0**3.5 - 1.0)
+        res.check("rate ratio T0 = 2 / T0 = 1 vs 2^(n + 1)", err, err < 5e-3, "< 5e-3 (relative)")
+        return res
+    if name == "cond_kappa_vs_chi":
+        r = []
+        for extra in (["diff_amp 1e-8"], ["diff_amp 1e-8", "conduction_kappa 0", "conduction_chi 0.02"]):
+            f = run_frames(exe, name, extra, workdir, res)
+            if f is None:
+                return res
+            r.append(decay_rate(f, "s", 1.4))
+        err = abs(r[0]/r[1] - 1.0)
+        res.check("decay rate kappa (n = 0) / chi = kappa/(rho c_p) - 1 (amplitude 1e-8)", err, err < 1e-6, "< 1e-6")
+        return res
+    if name == "cond_pl_rkl2":
+        out = []
+        for case in ("cond_pl_hotspot", name):
+            code, log, dt, outdir = run_variant(exe, case, [], workdir)
+            res.runtime += dt
+            if code != 0:
+                res.check(f"exit code ({case})", code, False, "= 0")
+                return res
+            out.append((read_frames(os.path.join(outdir, "grid.bin")), log))
+        qe = stitch(out[0][0][-1])[2]
+        qr = stitch(out[1][0][-1])[2]
+        te = primitives(qe, 1.4)
+        tr = primitives(qr, 1.4)
+        diff = float(np.max(np.abs(te[3]/te[0] - tr[3]/tr[0]))/np.max(te[3]/te[0]))
+        res.check("T rkl2 vs explicit (relative to max T)", diff, diff < 1e-3, "< 1e-3")
+        stages = [(int(a), float(b)) for a, b in RKL2_STAGES.findall(out[1][1])]
+        res.check("stage-count lines logged", len(stages), len(stages) >= 1, ">= 1")
+        bad = sum(1 for sv, rv in stages if sv != rkl2_stages_for(rv))
+        res.check("stage counts not matching (s^2 + s - 2)/4 >= ratio", bad, bad == 0, "= 0")
+        smax = max((sv for sv, _ in stages), default=0)
+        res.check("RKL2 stages used (max)", smax, smax > 2, "> 2")
+        return res
+    if name == "cond_pl_conservation":
+        for extra in ([], ["diffusion_integrator rkl2"],
+                      ["use_amr 1", "amr_max_level 1", "amr_criterion pressure_gradient"],
+                      ["use_amr 1", "amr_max_level 1", "amr_criterion pressure_gradient",
+                       "diffusion_integrator rkl2"]):
+            f = run_frames(exe, name, extra, workdir, res)
+            if f is None:
+                return res
+            t0, t1 = totals(f[0]), totals(f[-1])
+            tag = " ".join(e.split()[-1] for e in extra[-2:]) if extra else "SMR explicit"
+            dm, de = abs(t1[0]/t0[0] - 1.0), abs(t1[3]/t0[3] - 1.0)
+            res.check(f"mass |dM|/M ({tag})", dm, dm < 1e-12, "< 1e-12")
+            res.check(f"energy |dE|/E ({tag})", de, de < 1e-12, "< 1e-12")
+            lev = max(b[0] for b in f[-1][1])
+            res.check(f"refined blocks present ({tag})", lev, lev >= 1, ">= 1")
+        return res
+    if name == "cond_pl_wb":
+        kap = ["conduction_chi 0", "conduction_kappa 0.01", "conduction_n 2.5"]
+        for case, extra in ((name, []), ("diffusion_wb_smr", kap), ("diffusion_wb_amr", kap),
+                            (name, ["diffusion_integrator rkl2"])):
+            f = run_frames(exe, case, extra, workdir, res)
+            if f is None:
+                return res
+            vmax = 0.0
+            for fr in f:
+                x, y, Q = stitch(fr)
+                rho, u, v, p = primitives(Q, 1.4)
+                vmax = max(vmax, float(np.max(np.hypot(u, v)/np.sqrt(1.4*p/rho))))
+            tag = case if case != name else ("rkl2" if extra else name)
+            res.check(f"{tag}: max |v|/cs", vmax, vmax < 1e-12, "< 1e-12")
+        return res
+    if name == "cond_pl_wb_blast_amr":
+        prof = {}
+        for tag, extra in (("explicit", []), ("rkl2", ["diffusion_integrator rkl2"]),
+                           ("uniform", ["diffusion_integrator rkl2", "use_amr 0", "Nx 64", "Ny 256"])):
+            code, log, dt, outdir = run_variant(exe, name, extra, workdir)
+            res.runtime += dt
+            if code != 0:
+                res.check(f"exit code ({tag})", code, False, "= 0")
+                res.log_tail = "\n".join(log.replace("\r", "\n").splitlines()[-15:])
+                return res
+            f = read_frames(os.path.join(outdir, "grid.bin"))
+            prof[tag] = blast_profile(f, 1.4)
+            if tag == "uniform":
+                continue
+            checks = [float(v) for v in re.findall(r"initial condition = ([0-9.eE+-]+)", log)]
+            res.check(f"{tag}: reference self-checks after regrids", len(checks), len(checks) >= 1, ">= 1")
+            worst = max(checks) if checks else 1.0
+            res.check(f"{tag}: worst reference vs initial condition", worst, worst < 1e-14, "< 1e-14")
+            dm = abs(totals(f[-1])[0]/totals(f[0])[0] - 1.0)
+            res.check(f"{tag}: mass |dM|/M", dm, dm < 1e-12, "< 1e-12")
+        u = prof["uniform"]
+        for tag in ("explicit", "rkl2"):
+            a = prof[tag]
+            res.check(f"{tag}: shock position vs uniform (fine cells)", abs(a[0] - u[0])*64.0,
+                      abs(a[0] - u[0])*64.0 <= 1.0, "<= 1")
+            for i, what in ((1, "peak |v|/cs"), (2, "max T")):
+                err = abs(a[i]/u[i] - 1.0)
+                res.check(f"{tag}: {what} vs uniform", err, err < 1e-2, "< 1e-2 (relative)")
+            res.check(f"{tag}: |v|/cs beyond 1.2 from the blast (regrid offsets ahead of the shock)", a[3][1],
+                      a[3][1] < 1e-5, "< 1e-5")
+            res.check(f"{tag}: |v|/cs beyond 1.4 (never refined, at rest)", a[3][2], a[3][2] < 1e-11, "< 1e-11")
+        return res
+    if name == "invalid_cond":
+        for extra in ([], ["conduction_kappa 0.1", "conduction_n -1"],
+                      ["conduction_kappa 0.1", "conduction_chi 0.1"]):
+            code, log, dt, outdir = run_variant(exe, name, extra, workdir)
+            res.runtime += dt
+            tag = " ".join(extra) if extra else "conduction_kappa -1"
+            res.check(f"non-zero exit code ({tag})", code, code != 0, "!= 0")
+            found = "Parameter error" in log
+            res.check(f"'Parameter error' ({tag})", int(found), found, "= 1")
+        return res
+    return None
+
+
 def test_outflow_walls(exe, workdir):
     """gas streams towards each wall in turn (cases outflow_left/right/bottom/top), with Outflow
     on both walls of that direction: one wall lets the gas leave, the other must block inflow.
@@ -1119,6 +1284,9 @@ def test_case(exe, name, workdir):
         return test_convergence(exe, name, workdir,
                                 {"euler": (0.0, 1.2), "vl2": (1.8, 2.3), "rk2": (1.8, 2.3)},
                                 [("vl2", 0.5), ("rk2", 0.5)])
+    if name in ("cond_pl_steady", "cond_pl_mode", "cond_kappa_vs_chi", "cond_pl_rkl2", "cond_pl_conservation",
+                "cond_pl_wb", "cond_pl_wb_blast_amr", "invalid_cond"):
+        return test_cond(exe, name, workdir)
     if name in ("sts_matches_explicit", "sts_time_convergence",
                 "sts_strang_order", "sts_sound_damping", "sts_walls", "sts_wb_rest",
                 "sts_integrators", "sts_drag_rate", "invalid_sts"):
@@ -1284,6 +1452,14 @@ def test_case(exe, name, workdir):
         if name == "visc_dt_limited":
             found = "limited by diffusion" in log
             res.check("log reports the diffusive time-step limit", int(found), found, "= 1")
+    elif name == "cond_pl_hotspot":
+        ext = [temperature_extremes(fr, 1.4) for fr in frames]
+        over = max(e[0] for e in ext)/ext[0][0] - 1.0
+        res.check("max T never above the initial max (maximum principle)", over, over < 1e-3, "< 1e-3 (relative)")
+        under = 1.0 - min(e[1] for e in ext)/ext[0][1]
+        res.check("min T never below the initial min", under, under < 1e-9, "< 1e-9 (relative)")
+        cool = ext[-1][0]/ext[0][0]
+        res.check("conduction cools the spot: max T(end)/max T(0)", cool, cool < 0.9, "< 0.9")
     elif name.startswith("sts_"):
         k2 = (2.0*np.pi)**2
         stages = [(int(a), float(b)) for a, b in RKL2_STAGES.findall(log)]
@@ -1677,7 +1853,9 @@ ALL = ["sod_uniform", "sod_smr", "sod_amr", "sod_amr_level2",
        "invalid_hist_interval", "sts_shear_decay", "sts_entropy_mode", "sts_matches_explicit",
        "sts_time_convergence", "sts_strang_order", "sts_sound_damping", "sts_stage_count", "sts_large_ratio",
        "sts_max_stages", "sts_conservation", "sts_smr", "sts_amr", "sts_walls", "sts_wb_rest", "sts_integrators",
-       "sts_drag_rate", "sts_drag_stiff", "sts_drag_kolmogorov", "invalid_sts"]
+       "sts_drag_rate", "sts_drag_stiff", "sts_drag_kolmogorov", "invalid_sts", "cond_pl_steady", "cond_pl_mode",
+       "cond_kappa_vs_chi", "cond_pl_hotspot", "cond_pl_rkl2", "cond_pl_conservation", "cond_pl_wb",
+       "cond_pl_wb_blast_amr", "invalid_cond"]
 
 
 def main():

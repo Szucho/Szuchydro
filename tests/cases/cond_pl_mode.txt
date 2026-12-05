@@ -1,0 +1,28 @@
+# Entropy mode with the power-law conductivity (n = 2.5) on a T0 = 1 background (and T0 = 2 as a variant):
+# isobaric decay rate kappa T0^n k^2/(rho0 c_p); the two rates differ by 2^(n + 1).
+nx1_block 16
+nx2_block 16
+Nt 1000
+t0 0.0
+xmin 0.0
+xmax 1.0
+ymin 0.0
+ymax 1.0
+gamma 1.4
+cfl 0.4
+use_amr 0
+bc_left Periodic
+bc_right Periodic
+bc_bottom Periodic
+bc_top Periodic
+gas_profile diffusion_test
+gas_rho0 1.0
+gas_p0 1.0
+n_frames 2
+Nx 16
+Ny 128
+diff_mode entropy
+conduction_kappa 0.007
+conduction_n 2.5
+tf 4.0
+outdir cond_pl_mode_out

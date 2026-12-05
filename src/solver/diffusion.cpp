@@ -59,7 +59,7 @@ void AddDiffusiveFluxes(Mesh& mesh, const View4D& U, Real gamma, const Diffusion
   View1D block_dx2 = mesh.get_block_dx2_view();
   View4D reg = mesh.get_flux_view();
   const View4D fx = F.fx, fy = F.fy;
-  const Real nu = d.nu, nub = d.nu_bulk, chi = d.chi;
+  const Real nu = d.nu, nub = d.nu_bulk, chi = d.chi, kappa = d.kappa, kn = d.kappa_n;
   const Real gm1 = gamma - 1.0, cp = gamma/gm1;
   const bool nw = walls.extent(0) > 0;
   const WallFlags wl = walls;
@@ -81,7 +81,9 @@ void AddDiffusiveFluxes(Mesh& mesh, const View4D& U, Real gamma, const Diffusion
       const Real mu = rf*nu, mub = rf*nub;
       const Real txx = 2.0*mu*dudx - (2.0/3.0)*mu*div + mub*div;
       const Real txy = mu*(dudy + dvdx);
-      const Real qx = -rf*cp*chi*(temperature(U, b, i, j, gm1) - temperature(U, b, i - 1, j, gm1))/dx;
+      const Real tl = temperature(U, b, i - 1, j, gm1), tr = temperature(U, b, i, j, gm1);
+      Real qx = -rf*cp*chi*(tr - tl)/dx;
+      if(kappa > 0.0) qx -= kappa*Kokkos::pow(0.5*(tl + tr), kn)*(tr - tl)/dx;
       const Real dF[4] = {0.0, -txx, -txy, -(txx*0.5*(ul + ur) + txy*0.5*(vl + vr)) + qx};
       for(int k = 1; k < 4; ++k){
         fx(b, f, jj, k) += dF[k];
@@ -107,7 +109,9 @@ void AddDiffusiveFluxes(Mesh& mesh, const View4D& U, Real gamma, const Diffusion
       const Real mu = rf*nu, mub = rf*nub;
       const Real tyy = 2.0*mu*dvdy - (2.0/3.0)*mu*div + mub*div;
       const Real txy = mu*(dudy + dvdx);
-      const Real qy = -rf*cp*chi*(temperature(U, b, i, j, gm1) - temperature(U, b, i, j - 1, gm1))/dy;
+      const Real tl = temperature(U, b, i, j - 1, gm1), tr = temperature(U, b, i, j, gm1);
+      Real qy = -rf*cp*chi*(tr - tl)/dy;
+      if(kappa > 0.0) qy -= kappa*Kokkos::pow(0.5*(tl + tr), kn)*(tr - tl)/dy;
       const Real dF[4] = {0.0, -txy, -tyy, -(txy*0.5*(ul + ur) + tyy*0.5*(vl + vr)) + qy};
       for(int k = 1; k < 4; ++k){
         fy(b, ii, f, k) += dF[k];
@@ -117,12 +121,35 @@ void AddDiffusiveFluxes(Mesh& mesh, const View4D& U, Real gamma, const Diffusion
     });
 }
 
+//the stability limit cell by cell with the power-law conductivity: max over the active blocks'
+//interior cells of max(D0, (gamma - 1) kappa T^n/rho) (1/dx^2 + 1/dy^2)
+Real PowerLawTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real D0, Real cfl_diff){
+  const int n_active = mesh.num_active_blocks();
+  const int ng = mesh.inputs().nghost, nx1 = mesh.inputs().nx1_block, nx2 = mesh.inputs().nx2_block;
+  const View4D U = mesh.get_data_view();
+  View1D bdx1 = mesh.get_block_dx1_view();
+  View1D bdx2 = mesh.get_block_dx2_view();
+  const Real gm1 = gamma - 1.0, kappa = d.kappa, kn = d.kappa_n;
+  Real rate = 0.0;
+  Kokkos::parallel_reduce("PowerLawTimeStep",
+    Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, ng, ng}, {n_active, ng + nx1, ng + nx2}),
+    KOKKOS_LAMBDA(const int b, const int i, const int j, Real& m){
+      const Real dx = bdx1(b), dy = bdx2(b);
+      const Real Dk = gm1*kappa*Kokkos::pow(temperature(U, b, i, j, gm1), kn)/U(b, i, j, IDN);
+      const Real r = (D0 > Dk ? D0 : Dk)*(1.0/(dx*dx) + 1.0/(dy*dy));
+      if(r > m) m = r;
+    }, Kokkos::Max<Real>(rate));
+  if(rate <= 0.0) return std::numeric_limits<Real>::max();
+  return cfl_diff*0.5/rate;
+}
+
 
 //cfl condition for diffusion for the numerical stability of the explicit solver
 Real DiffusiveTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real cfl_diff){
   const Real D = std::max((4.0/3.0)*d.nu + d.nu_bulk, gamma*d.chi);
-  if(D <= 0.0) return std::numeric_limits<Real>::max();
+  if(D <= 0.0 && d.kappa <= 0.0) return std::numeric_limits<Real>::max();
   Real dt = std::numeric_limits<Real>::max();
+  if(d.kappa > 0.0) return std::min(dt, PowerLawTimeStep(mesh, gamma, d, D, cfl_diff));
   for(const auto& bp : mesh.blocks()){
     const Real dx = bp->dx1(), dy = bp->dx2();
     dt = std::min(dt, cfl_diff*0.5/(D*(1.0/(dx*dx) + 1.0/(dy*dy))));

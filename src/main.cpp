@@ -205,6 +205,8 @@ int main(int argc, char* argv[]){
     diff.nu = par.viscosity_nu;
     diff.nu_bulk = par.viscosity_bulk;
     diff.chi = par.conduction_chi;
+    diff.kappa = par.conduction_kappa;
+    diff.kappa_n = par.conduction_n;
     bool diffusion_limited = false; //which limit sets the time step (logged when it changes)
     //diffusion_integrator rkl2: diffusion (and a problem drag) by RKL2 substeps, Strang-split around the hydro step
     const bool sts = par.diffusion_integrator == "rkl2";

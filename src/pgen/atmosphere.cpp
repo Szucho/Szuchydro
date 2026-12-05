@@ -19,7 +19,7 @@
    p_{j+1} - p_j = -(rho_j + rho_{j+1})/2 (phi_{j+1} - phi_j),   rho = p/T
    => p_{j+1} (1 + dphi/(2 T_{j+1})) = p_j (1 - dphi/(2 T_j))
  built separately for every refinement level (its own cell spacing),
- starting from gas_rho0 at the first cell centre of the domain along s.
+ starting from gas_rho0 at the domain edge smin (one half-cell step of the same rule to the first cell centre)
  Exact for any T profile :D
  Anchoring at the edge: before, each level started from gas_rho0 at its OWN first cell
  centre, so the levels' equilibria differed by a factor ~ exp(-(ds_coarse - ds_fine)/(2H)) everywhere
@@ -73,7 +73,6 @@ void ProblemAtmosphere(Mesh& mesh, const SimParams& par, ProblemHooks& hooks){
     const int N = (int)std::lround((smax - smin)/ds);
     std::vector<Real> p(N + 2*ng);
     auto sj = [&](int j){ return smin + (j + 0.5)*ds; };
-    p[ng] = rho0*T_of(sj(0));
     const Real dphi0 = phi_s(sj(0)) - phi_s(smin); //half cell from the edge to the first centre
     p[ng] = rho0*T_of(smin)*(1.0 - dphi0/(2.0*T_of(smin)))/(1.0 + dphi0/(2.0*T_of(sj(0))));
     for(int j = 0; j < N + ng - 1; ++j){       //upwards
