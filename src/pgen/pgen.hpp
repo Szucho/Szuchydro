@@ -7,6 +7,7 @@
 #include "io/hydro_io.hpp"
 #include "io/history.hpp"
 #include "solver/time_integrator.hpp"
+#include "solver/cooling.hpp"
 #include "solver/potential.hpp"
 
 /*
@@ -54,7 +55,15 @@ struct ProblemHooks{
   //diffusion_integrator rkl2: a constant linear drag coefficient alpha (-alpha m, -alpha |m|^2/rho) that the
   //RKL2 substeps integrate together with the diffusion (0 = none), with explicit it is not used
   Real linear_drag = 0.0;
+  //optically thin cooling rho^2 Lambda(T), integrated exactly (solver/cooling.hpp):
+  //the temperatures T_k (T_0 = floor) and Lambda(T); power laws in between. Empty = no cooling
+  CoolingFunction cooling;
 };
+
+//cool_* keys (cool_lambda0, cool_alpha, cool_tfloor, optional cool_tbreak, cool_alpha2):
+//a single or broken power law Lambda = cool_lambda0 T^cool_alpha (cool_alpha2 above cool_tbreak,
+//continuous), for any problem that calls it; no cool_lambda0 = no cooling (pgen/cooling_params.cpp)
+void PowerLawCoolingFromParams(const SimParams& par, ProblemHooks& hooks);
 
 //the initial condition has to be set up
 using ProblemInit = void (*)(Mesh& mesh, const SimParams& par, ProblemHooks& hooks);
@@ -83,6 +92,7 @@ void ProblemAtmosphere (Mesh& mesh, const SimParams& par, ProblemHooks& hooks); 
 void ProblemAdvect (Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //advect.cpp
 void ProblemVortex (Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //vortex.cpp
 void ProblemPointmass(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //pointmass.cpp
+void ProblemCoolingTest(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //cooling_test.cpp
 void ProblemDiffusionTest(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //diffusion_test.cpp
 void ProblemKolmogorov(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //kolmogorov.cpp
 

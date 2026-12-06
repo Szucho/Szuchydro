@@ -1091,6 +1091,144 @@ def saturated_steady_profile(N, kappa = 2.5, n = 2.5, sat = 6.0, m = 4000):
             lo = Q
     return Q, y0 + h*np.arange(m + 1), Ts
 
+def cooling_temperature(t, T0, segments, gm1 = 0.4, rho = 1.0):
+    """Exact isochoric cooling dT/dt = -gm1 rho Lambda(T) for a piecewise power law: segments is
+    a list of (T_low, Lambda(T_low), alpha) from the top down, the last T_low being the floor."""
+    T, tt = T0, 0.0
+    for tlow, llow, a in segments:
+        if T <= tlow:
+            continue
+        c = gm1*rho*llow/tlow**a  #dT/dt = -c T^a on this segment
+        if abs(a - 1.0) < 1e-12:
+            tcross = np.log(T/tlow)/c
+            if t - tt < tcross:
+                return T*np.exp(-c*(t - tt))
+        else:
+            tcross = (T**(1.0 - a) - tlow**(1.0 - a))/((1.0 - a)*c)
+            if t - tt < tcross:
+                return (T**(1.0 - a) - (1.0 - a)*c*(t - tt))**(1.0/(1.0 - a))
+        T, tt = tlow, tt + tcross
+    return T
+
+
+def mean_temperature(frame, gamma):
+    """volume-mean T = p/rho of a uniform snapshot (and its relative spread)"""
+    x, y, Q = stitch(frame)
+    rho, u, v, p = primitives(Q, gamma)
+    T = p/rho
+    return float(T.mean()), float((T.max() - T.min())/T.mean())
+
+
+def test_cool(exe, name, workdir):
+    """The exact-cooling tests (several runs or analytic comparisons each)."""
+    res = Result(name)
+    res.runtime, res.outdir = 0.0, None
+    if name in ("cool_powerlaw", "cool_floor", "cool_broken"):
+        if name == "cool_broken":
+            runs = [("broken", [], [(1.0, 40.0, 0.5), (0.01, 0.4, 1.0)])]
+        elif name == "cool_floor":
+            runs = [("alpha 0.5", [], [(0.01, 15.811388300841898, 0.5)])]
+        else:
+            runs = [("alpha 0.5", [], [(0.01, 79.05694150420949, 0.5)]),
+                    ("alpha 1", ["cool_alpha 1.0", "cool_lambda0 2500.0", "cool_tfloor 1e-10"],
+                     [(1e-10, 2.5e-7, 1.0)]),
+                    ("alpha -1", ["cool_alpha -1.0", "cool_lambda0 6350.0"],
+                     [(0.01, 635000.0, -1.0)])]
+        for tag, extra, seg in runs:
+            code, log, dt, outdir = run_variant(exe, name, extra, workdir)
+            res.runtime += dt
+            if code != 0:
+                res.check(f"exit code ({tag})", code, False, "= 0")
+                return res
+            floor = seg[-1][0]
+            h = read_hist(outdir)
+            T = 0.4*h["Eint"]/h["mass"]  #uniform gas at rest, rho = 1 in a unit box
+            Te = np.array([cooling_temperature(t, 10.0, seg) for t in h["t"]])
+            err = float(np.max(np.abs(T/Te - 1.0)))
+            res.check(f"T after every step vs exact ({tag})", err,
+                      err < 1e-12, "< 1e-12 (relative)")
+            below = max(0.0, float(np.max(1.0 - T/floor)))
+            res.check(f"never below the floor ({tag})", below, below < 1e-14, "< 1e-14 (relative)")
+            frames = read_frames(os.path.join(outdir, "grid.bin"))
+            spread = max(mean_temperature(fr, 1.4)[1] for fr in frames)
+            res.check(f"uniform: spread of T ({tag})", spread, spread < 1e-12, "< 1e-12")
+            if name == "cool_powerlaw":
+                #cooling time T/((gamma - 1) rho Lambda(T)) at the end of each step, vs the step
+                lam = seg[-1][1]*(T[1:]/floor)**seg[-1][2]
+                ratio = float(np.max(h["dt"][1:]/(T[1:]/(0.4*lam))))
+                res.check(f"largest step / cooling time at its end ({tag})", ratio,
+                          ratio > 3.0, "> 3")
+            if name == "cool_floor":
+                at = h["t"] > 0.0969
+                res.check("steps after the floor is reached", int(np.sum(at)),
+                          np.sum(at) >= 1, ">= 1")
+                d = float(np.max(np.abs(T[at]/floor - 1.0))) if np.any(at) else 1.0
+                res.check("exactly at the floor after", d, d < 1e-14, "< 1e-14 (relative)")
+        return res
+    if name == "cool_dt_independent":
+        T = []
+        for extra in ([], ["cfl 0.1"]):
+            f = run_frames(exe, name, extra, workdir, res)
+            if f is None:
+                return res
+            T.append(mean_temperature(f[-1], 1.4)[0])
+        d = abs(T[1]/T[0] - 1.0)
+        res.check("final T, cfl 0.1 vs cfl 0.4", d, d < 1e-12, "< 1e-12 (relative)")
+        return res
+    if name == "cool_strang_order":
+        e = []
+        for extra in ([], ["cfl 0.2"]):
+            f = run_frames(exe, name, extra, workdir, res)
+            if f is None:
+                return res
+            e.append(abs(mean_temperature(f[-1], 1.4)[0] - 1.0))
+        res.check("steady T vs T* = 1 (cfl 0.4)", e[0], e[0] < 1e-2, "< 1e-2")
+        order = float(np.log2(e[0]/e[1])) if e[1] > 0.0 else 0.0
+        res.check("order in time of the splitting error", order, order >= 1.8, ">= 1.8")
+        return res
+    if name == "cool_budget":
+        code, log, dt, outdir = run_variant(exe, name, [], workdir)
+        res.runtime += dt
+        if code != 0:
+            res.check("exit code", code, False, "= 0")
+            return res
+        h = read_hist(outdir)
+        dm = abs(h["mass"][-1]/h["mass"][0] - 1.0)
+        res.check("mass conservation", dm, dm < 1e-12, "< 1e-12")
+        lost = h["Etot"][0] - h["Etot"][-1]
+        d = abs(lost - h["int_Q_rad"][-1])/h["Etot"][0]
+        res.check("energy lost vs integrated Q_rad (relative to E)", d, d < 1e-10, "< 1e-10")
+        res.check("energy radiated / E", lost/h["Etot"][0], lost/h["Etot"][0] > 1e-2, "> 1e-2")
+        frames = read_frames(os.path.join(outdir, "grid.bin"))
+        lev = max(max(b[0] for b in fr[1]) for fr in frames)
+        res.check("refined blocks present", lev, lev >= 1, ">= 1")
+        return res
+    if name == "cool_wb_floor":
+        cool = ["cool_lambda0 10.0", "cool_alpha 0.5", "cool_tfloor 1.0"]
+        for case, extra in ((name, []), ("diffusion_wb_amr", cool)):
+            f = run_frames(exe, case, extra, workdir, res)
+            if f is None:
+                return res
+            vmax = 0.0
+            for fr in f:
+                x, y, Q = stitch(fr)
+                rho, u, v, p = primitives(Q, 1.4)
+                vmax = max(vmax, float(np.max(np.hypot(u, v)/np.sqrt(1.4*p/rho))))
+            res.check(f"{case}: max |v|/cs", vmax, vmax < 1e-12, "< 1e-12")
+        return res
+    if name == "invalid_cool":
+        for extra in ([], ["cool_lambda0 1", "cool_tbreak 0.05", "cool_alpha2 1"],
+                      ["cool_lambda0 1", "cool_tfloor 0"]):
+            code, log, dt, outdir = run_variant(exe, name, extra, workdir)
+            res.runtime += dt
+            tag = " ".join(extra) if extra else "cool_lambda0 -1"
+            res.check(f"non-zero exit code ({tag})", code, code != 0, "!= 0")
+            found = "Parameter error" in log
+            res.check(f"'Parameter error' ({tag})", int(found), found, "= 1")
+        return res
+    return None
+
+
 
 def test_cond(exe, name, workdir):
     """The composite power-law conduction tests (M3-T.5a, several runs each)."""
@@ -1401,6 +1539,9 @@ def test_case(exe, name, workdir):
                 "cond_sat_weak", "cond_sat_diagonal", "cond_sat_rkl2", "cond_sat_conservation",
                 "cond_sat_wb_blast_amr", "invalid_sat"):
         return test_cond(exe, name, workdir)
+    if name in ("cool_powerlaw", "cool_floor", "cool_broken", "cool_dt_independent",
+                "cool_strang_order", "cool_budget", "cool_wb_floor", "invalid_cool"):
+        return test_cool(exe, name, workdir)
     if name in ("sts_matches_explicit", "sts_time_convergence",
                 "sts_strang_order", "sts_sound_damping", "sts_walls", "sts_wb_rest",
                 "sts_integrators", "sts_drag_rate", "invalid_sts"):
@@ -1972,7 +2113,9 @@ ALL = ["sod_uniform", "sod_smr", "sod_amr", "sod_amr_level2",
        "sts_drag_rate", "sts_drag_stiff", "sts_drag_kolmogorov", "invalid_sts", "cond_pl_steady", "cond_pl_mode",
        "cond_kappa_vs_chi", "cond_pl_hotspot", "cond_pl_rkl2", "cond_pl_conservation", "cond_pl_wb",
        "cond_pl_wb_blast_amr", "invalid_cond", "cond_sat_steady", "cond_sat_weak", "cond_sat_diagonal",
-       "cond_sat_hotspot", "cond_sat_rkl2", "cond_sat_conservation", "cond_sat_wb_blast_amr", "invalid_sat"]
+       "cond_sat_hotspot", "cond_sat_rkl2", "cond_sat_conservation", "cond_sat_wb_blast_amr", "invalid_sat",
+       "cool_powerlaw", "cool_floor", "cool_broken", "cool_dt_independent", "cool_strang_order", "cool_budget",
+       "cool_wb_floor", "invalid_cool"]
 
 
 def main():

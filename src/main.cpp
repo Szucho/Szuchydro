@@ -28,6 +28,7 @@
 #include "solver/reference.hpp"
 #include "solver/diffusion.hpp"
 #include "solver/sts.hpp"
+#include "solver/cooling.hpp"
 
 //CFL time step calculation (GPU/CPU parallel reduction)
 Real compute_cfl_dt(Mesh& mesh, Real gamma, Real cfl_max){
@@ -74,7 +75,7 @@ Real compute_cfl_dt(Mesh& mesh, Real gamma, Real cfl_max){
 }
 
 //for conservation check: volume integral of conserved variable k (0 = mass, 3 = energy)
-double compute_total(Mesh& mesh, size_t k) {
+Real compute_total(Mesh& mesh, size_t k) {
   int n_active = mesh.num_active_blocks();
   if(n_active == 0) return 0.0;
 
@@ -85,11 +86,11 @@ double compute_total(Mesh& mesh, size_t k) {
   int is = nghost, ie = nghost + mesh.inputs().nx1_block - 1;
   int js = nghost, je = nghost + mesh.inputs().nx2_block - 1;
 
-  double total = 0.0;
+  Real total = 0.0;
   //sum over active cell indices [is, ie] x [js, je]
   Kokkos::parallel_reduce("ComputeTotal",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, is, js}, {n_active, ie + 1, je + 1}),
-    KOKKOS_LAMBDA(const int b, const int i, const int j, double& local_sum){
+    KOKKOS_LAMBDA(const int b, const int i, const int j, Real& local_sum){
       local_sum += data(b, i, j, k) * block_dx1(b) * block_dx2(b);
     },
     total
@@ -99,7 +100,7 @@ double compute_total(Mesh& mesh, size_t k) {
 
 //net outflow rate of conserved variable k through the physical domain walls,
 //integrated from the face fluxes the solver actually used in the last step
-double compute_boundary_outflow(Mesh& mesh, size_t k) {
+Real compute_boundary_outflow(Mesh& mesh, size_t k) {
   int n_active = mesh.num_active_blocks();
   if(n_active == 0) return 0.0;
 
@@ -110,10 +111,10 @@ double compute_boundary_outflow(Mesh& mesh, size_t k) {
   int nx1 = mesh.inputs().nx1_block;
   int nx2 = mesh.inputs().nx2_block;
 
-  double outflow = 0.0;
+  Real outflow = 0.0;
   Kokkos::parallel_reduce("ComputeBoundaryOutflow",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {n_active, 4, Kokkos::max(nx1, nx2)}),
-    KOKKOS_LAMBDA(const int b, const int fi, const int t, double& local_sum){
+    KOKKOS_LAMBDA(const int b, const int fi, const int t, Real& local_sum){
       if(n_level(b, fi) != static_cast<int>(NeighborLevel::PhysicalBoundary)) return;
       bool xface = (fi == (int)FaceDir::XM || fi == (int)FaceDir::XP);
       if(t >= (xface ? nx2 : nx1)) return;
@@ -289,8 +290,8 @@ int main(int argc, char* argv[]){
 
     //capturing initial density profile
     mesh.CaptureInitialState();
-    double initial_mass = compute_total(mesh, 0);
-    double initial_energy = compute_total(mesh, 3);
+    Real initial_mass = compute_total(mesh, 0);
+    Real initial_energy = compute_total(mesh, 3);
 
     Real refine_grad_threshold = par.amr_refine_tol;     //refine if local density gradient is high
     Real derefine_grad_threshold = par.amr_derefine_tol; //derefine if local gradients are quiet
@@ -421,8 +422,24 @@ int main(int argc, char* argv[]){
 
     //runtime measurement
     auto start_time = std::chrono::high_resolution_clock::now();
-    double cumulative_mass_loss = 0.0;
-    double cumulative_energy_loss = 0.0;
+    Real cumulative_mass_loss = 0.0;
+    Real cumulative_energy_loss = 0.0;
+
+    //optically thin cooling from the problem's hook, exact (Townsend)
+    //Strang halves around the hydro step, history gets Q_rad,
+    //the exact loss of the previous step averaged over it
+    ExactCooling cooling(hooks.cooling);
+    double cumulative_radiated = 0.0;
+    Real cool_removed_step = 0.0, cool_dt_step = 0.0;
+    if(cooling.active()){
+      HistoryHook inner = hooks.history;
+      hooks.history = [inner, &cool_removed_step, &cool_dt_step](Mesh& m, Real g){
+        std::vector<HistoryTerm> terms = inner ? inner(m, g) : std::vector<HistoryTerm>{};
+        const Real rate = (cool_dt_step > 0.0) ? cool_removed_step/cool_dt_step : 0.0;
+        terms.push_back({"Q_rad", rate, 0, true});
+        return terms;
+      };
+    }
 
     try{
       //history.hst (hist_interval): integrals every step, a line every hist_interval steps
@@ -542,6 +559,19 @@ int main(int argc, char* argv[]){
           cumulative_mass_loss   += compute_boundary_outflow(mesh, 0)*tau;
           cumulative_energy_loss += compute_boundary_outflow(mesh, 3)*tau;
         };
+        //one exact cooling substep of length tau, then ghost cells again
+        auto cool_half = [&](Real tau){
+          const Real e = cooling.Step(mesh, par.gamma, tau);
+          cool_removed_step += e;
+          cumulative_radiated += e;
+          exchange_ghosts();
+          apply_bcs();
+        };
+        if(cooling.active()){
+          cool_removed_step = 0.0;
+          cool_dt_step = dt;
+          cool_half(0.5*dt);
+        }
         if(sts) sts_half(0.5*dt);
         integrator.step(mesh, dt, gamma, par.recon, hooks.smooth_sources,
                         [&](){ exchange_ghosts(), apply_bcs(); }); //between stages
@@ -555,6 +585,7 @@ int main(int argc, char* argv[]){
         cumulative_mass_loss   += compute_boundary_outflow(mesh, 0) * dt;
         cumulative_energy_loss += compute_boundary_outflow(mesh, 3) * dt;
         if(sts) sts_half(0.5*dt);
+        if(cooling.active()) cool_half(0.5*dt);
 
         n += 1;
         t += dt;
@@ -567,19 +598,20 @@ int main(int argc, char* argv[]){
 
       //runtime measurement
       auto end_time = std::chrono::high_resolution_clock::now();
-      std::chrono::duration<double> elapsed = end_time - start_time;
+      std::chrono::duration<Real> elapsed = end_time - start_time;
 
       std::cout << "\nSimulation completed in " << n << " steps!\n";
       std::cout << "Output saved to " << par.outdir << "/grid.bin\n";
 
-      double final_mass = compute_total(mesh, 0);
-      double final_energy = compute_total(mesh, 3);
+      Real final_mass = compute_total(mesh, 0);
+      Real final_energy = compute_total(mesh, 3);
       
-      double delta_mass_domain = std::abs(initial_mass - final_mass);
-      double delta_energy_domain = std::abs(initial_energy - final_energy);
+      Real delta_mass_domain = std::abs(initial_mass - final_mass);
+      Real delta_energy_domain = std::abs(initial_energy - final_energy);
 
-      double expected_mass = initial_mass - cumulative_mass_loss;
-      double expected_energy = initial_energy - cumulative_energy_loss;
+      Real expected_mass = initial_mass - cumulative_mass_loss;
+      Real expected_energy = initial_energy - cumulative_energy_loss - cumulative_radiated;
+
 
       std::cout << std::scientific << std::setprecision(12);
       std::cout << "  Initial Mass M(t=0)      = " << initial_mass << "\n";
@@ -592,6 +624,8 @@ int main(int argc, char* argv[]){
       std::cout << "  Final Energy E(t=tf)     = " << final_energy << "\n";
       std::cout << "  Domain Drop |E0 - Ef|    = " << delta_energy_domain << "\n";
       std::cout << "  Net Boundary Loss (Flux) = " << std::abs(cumulative_energy_loss) << "\n";
+      if(cooling.active())
+        std::cout << "  Radiated (cooling)       = " << cumulative_radiated << "\n";
       std::cout << "  Energy Discrepancy       = " << std::abs(final_energy - expected_energy) << "\n";
       std::cout << "RUNTIME: " << elapsed.count() << " seconds.\n";
     }catch(const std::exception& e){

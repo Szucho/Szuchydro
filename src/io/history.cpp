@@ -56,7 +56,12 @@ void HistoryRecorder::record(Mesh& mesh, Real t, bool write_line){
   if(first_){ //names, kinetic signs and the header, once
     rate_names_ = {"D_visc", "W_p"};
     kinetic_ = {-1, 1};
-    for(const auto& e : extra){ rate_names_.push_back(e.name); kinetic_.push_back(e.kinetic); }
+    step_average_ = {false, false};
+    for(const auto& e : extra){
+      rate_names_.push_back(e.name);
+      kinetic_.push_back(e.kinetic);
+      step_average_.push_back(e.step_average);
+    }
     integrals_.assign(rates.size(), 0.0);
     file_ << "# t dt mass mx my Ekin Eint Etot enstrophy";
     for(const auto& nm : rate_names_) file_ << " " << nm;
@@ -67,7 +72,8 @@ void HistoryRecorder::record(Mesh& mesh, Real t, bool write_line){
   }else{ //trapezoidal rule from the previous sample, every step
          //TODO: might change later
     const Real h = t - t_prev_;
-    for(size_t k = 0; k < rates.size(); ++k) integrals_[k] += 0.5*(rates_prev_[k] + rates[k])*h;
+    for(size_t k = 0; k < rates.size(); ++k)
+      integrals_[k] += step_average_[k] ? rates[k]*h : 0.5*(rates_prev_[k] + rates[k])*h;
   }
   const Real dt = t - t_prev_;
   rates_prev_ = rates;

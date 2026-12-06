@@ -58,6 +58,7 @@ void ProblemAtmosphere(Mesh& mesh, const SimParams& par, ProblemHooks& hooks){
   //the potential: depends on the coordinate along the stratification axis only
   auto phi_s = [pot, g, omega](Real sc){ return (pot == "uniform") ? g*sc : 0.5*omega*omega*sc*sc; };
   hooks.potential = [phi_s, along_x](Real x, Real y){ return phi_s(along_x ? x : y); };
+  PowerLawCoolingFromParams(par, hooks); //optional cool_* keys
   auto T_of = [T0, T1, s_jump, width, symmetric](Real sc){
     const Real d = symmetric ? std::abs(sc) : sc;
     return T0 + (T1 - T0)*0.5*(1.0 + std::tanh((d - s_jump)/width));

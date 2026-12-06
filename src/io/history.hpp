@@ -30,6 +30,9 @@ struct HistoryTerm{
   std::string name;
   Real rate;    //volume-integrated rate
   int kinetic;  //+1 gains kinetic energy (forcing), -1 removes it (drag), 0 not in the kinetic budget (cooling)
+  //true: rate is the average over the step that ended at this sample (e.g. the exact cooling loss),
+  //so its time integral is rate*dt, exact instead of trapezoidal
+  bool step_average = false;
 };
 
 using HistoryHook = std::function<std::vector<HistoryTerm>(Mesh& mesh, Real gamma)>;
@@ -54,5 +57,6 @@ class HistoryRecorder{
     Real t_prev_ = 0.0, ekin0_ = 0.0;
     std::vector<std::string> rate_names_;
     std::vector<int> kinetic_;
+    std::vector<bool> step_average_;
     std::vector<Real> rates_prev_, integrals_;
 };
