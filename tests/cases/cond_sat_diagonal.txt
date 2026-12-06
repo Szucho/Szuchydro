@@ -1,0 +1,33 @@
+# A large-amplitude temperature mode (A = 0.5) with strongly saturated power-law conduction, along
+# the diagonal of the unit box and (variant) along y in a box of height 1/sqrt(2) (same wavelength
+# and normal resolution): the same decay, because the saturation uses the full |grad T| at each
+# face.
+nx1_block 16
+nx2_block 16
+Nt 1000
+t0 0.0
+xmin 0.0
+xmax 1.0
+ymin 0.0
+ymax 1.0
+gamma 1.4
+cfl 0.4
+use_amr 0
+bc_left Periodic
+bc_right Periodic
+bc_bottom Periodic
+bc_top Periodic
+gas_profile diffusion_test
+gas_rho0 1.0
+gas_p0 1.0
+n_frames 2
+conduction_n 2.5
+Nx 128
+Ny 128
+diff_mode entropy_diag
+diff_amp 0.5
+conduction_kappa 0.05
+conduction_sat 0.05
+tf 0.5
+diffusion_integrator rkl2
+outdir cond_sat_diagonal_out

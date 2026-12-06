@@ -18,6 +18,12 @@
             Launching of Cold Clouds by Galaxy Outflows V, AthenaPK). chi and kappa exclude each other.
             Code units (L0, rho0, v0; T_code = p/rho = k T/(mu m_H v0^2)): kappa = f kappa_Sp T_u^(n + 1)/(rho0 v0^3 L0)
             with kappa_Sp = 5.6e-7 erg/(s cm K^3.5), T_u = mu m_H v0^2/k.
+   sat      saturation of the power-law heat flux (Cowie & McKee 1977; Brueggen et al. 2023):
+            q = q_sat/(q_sat + |q_cl|) q_cl, q_sat = sat rho T^1.5, |q_cl| from the full grad T at
+            the face (normal plus tangential gradient): the same limit in every direction.
+            Code units: sat = 0.34 (mu/mu_e) (mu m_H/m_e)^1/2 = 5.79 for fully ionised solar gas.
+            The time step keeps the classical limit: at a temperature extremum grad T = 0, the
+            flux is unsaturated there and the classical kappa sets stability (Sharma, Colella & Martin 2010).
  Stress (2D): tau = mu (grad u + grad u^T - 2/3 div(u) I) + mu_b div(u) I.
  Face fluxes added to the hyperbolic ones: momentum -tau.n, energy -(tau.u).n + q.n.
 
@@ -48,6 +54,7 @@ struct DiffusionCoeffs{
   Real chi = 0.0;
   Real kappa = 0.0;
   Real kappa_n = 2.5;
+  Real sat = 0.0;
   bool active() const { return nu > 0.0 || nu_bulk > 0.0 || chi > 0.0 || kappa > 0.0; }
 };
 

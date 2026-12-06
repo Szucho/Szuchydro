@@ -1057,6 +1057,40 @@ def blast_profile(frames, gamma):
     far = [float(np.max(sp[:, dist > d])) for d in (1.0, 1.2, 1.4)]
     return float(dist[col > 0.1].max()), float(col.max()), float(np.max(p/rho)), far
 
+def saturated_steady_profile(N, kappa = 2.5, n = 2.5, sat = 6.0, m = 4000):
+    """Steady saturated conduction between T = 1 at y = -dy/2 and T = 2 at y = 1 + dy/2 (the ghost
+    centres): the constant flux Q solves k |T'| q_sat/(q_sat + k |T'|) = Q, k = kappa T^n,
+    q_sat = sat rho T^1.5 = sat T^0.5 at p = 1, so T' = Q q_sat/(k (q_sat - Q)); RK4 in y and
+    bisection in Q. Returns (Q, y, T)."""
+    dy = 1.0/N
+    y0, y1 = -0.5*dy, 1.0 + 0.5*dy
+    h = (y1 - y0)/m
+
+    def slope(T, Q):
+        k, qs = kappa*T**n, sat*np.sqrt(T)
+        return Q*qs/(k*(qs - Q)) if qs > Q else np.inf
+
+    def shoot(Q):
+        T, Ts = 1.0, [1.0]
+        for _ in range(m):
+            k1 = slope(T, Q)
+            k2 = slope(T + 0.5*h*k1, Q)
+            k3 = slope(T + 0.5*h*k2, Q)
+            k4 = slope(T + h*k3, Q)
+            T += h*(k1 + 2.0*k2 + 2.0*k3 + k4)/6.0
+            Ts.append(T)
+        return np.array(Ts)
+
+    lo, hi = 0.0, sat*(1.0 - 1e-12)
+    for _ in range(80):
+        Q = 0.5*(lo + hi)
+        Ts = shoot(Q)
+        if not np.isfinite(Ts[-1]) or Ts[-1] > 2.0:
+            hi = Q
+        else:
+            lo = Q
+    return Q, y0 + h*np.arange(m + 1), Ts
+
 
 def test_cond(exe, name, workdir):
     """The composite power-law conduction tests (M3-T.5a, several runs each)."""
@@ -1127,10 +1161,10 @@ def test_cond(exe, name, workdir):
         smax = max((sv for sv, _ in stages), default=0)
         res.check("RKL2 stages used (max)", smax, smax > 2, "> 2")
         return res
-    if name == "cond_pl_conservation":
+    if name in ("cond_pl_conservation", "cond_sat_conservation"):
         for extra in ([], ["diffusion_integrator rkl2"],
-                      ["use_amr 1", "amr_max_level 1", "amr_criterion pressure_gradient"],
-                      ["use_amr 1", "amr_max_level 1", "amr_criterion pressure_gradient",
+                      ["use_amr 1", "amr_max_level 1", "amr_criterion density_gradient"],
+                      ["use_amr 1", "amr_max_level 1", "amr_criterion density_gradient",
                        "diffusion_integrator rkl2"]):
             f = run_frames(exe, name, extra, workdir, res)
             if f is None:
@@ -1158,7 +1192,7 @@ def test_cond(exe, name, workdir):
             tag = case if case != name else ("rkl2" if extra else name)
             res.check(f"{tag}: max |v|/cs", vmax, vmax < 1e-12, "< 1e-12")
         return res
-    if name == "cond_pl_wb_blast_amr":
+    if name in ("cond_pl_wb_blast_amr", "cond_sat_wb_blast_amr"):
         prof = {}
         for tag, extra in (("explicit", []), ("rkl2", ["diffusion_integrator rkl2"]),
                            ("uniform", ["diffusion_integrator rkl2", "use_amr 0", "Nx 64", "Ny 256"])):
@@ -1189,6 +1223,84 @@ def test_cond(exe, name, workdir):
             res.check(f"{tag}: |v|/cs beyond 1.2 from the blast (regrid offsets ahead of the shock)", a[3][1],
                       a[3][1] < 1e-5, "< 1e-5")
             res.check(f"{tag}: |v|/cs beyond 1.4 (never refined, at rest)", a[3][2], a[3][2] < 1e-11, "< 1e-11")
+        return res
+    if name == "cond_sat_steady":
+        errs = []
+        for N in (16, 32, 64):
+            f = run_frames(exe, name, [f"Ny {N}"], workdir, res)
+            if f is None:
+                return res
+            x, y, Q = stitch(f[-1])
+            rho, u, v, p = primitives(Q, 1.4)
+            q, ys, Ts = saturated_steady_profile(N)
+            T = (p/rho).mean(axis=0)
+            errs.append(float(np.max(np.abs(T - np.interp(y, ys, Ts)))))
+            if N == 64:
+                res.check("steady T vs exact saturated profile, Ny = 64", errs[-1],
+                          errs[-1] < 1e-3, "< 1e-3")
+                m = 3.5
+                unsat = (1.0 + (2.0**m - 1.0)*(y + 0.5/N)/(1.0 + 1.0/N))**(1.0/m)
+                d = float(np.max(np.abs(T/unsat - 1.0)))
+                res.check("differs from the unsaturated profile (relative)", d, d > 0.02, "> 0.02")
+        order = float(np.log2(errs[1]/errs[2])) if errs[2] > 0.0 else 0.0
+        res.check("order of convergence (Ny 32 -> 64)", order, order >= 1.8, ">= 1.8")
+        return res
+    if name == "cond_sat_weak":
+        q = []
+        for case in ("cond_pl_hotspot", name):
+            f = run_frames(exe, case, [], workdir, res)
+            if f is None:
+                return res
+            q.append(stitch(f[-1])[2])
+        d = float(np.max(np.abs(q[1] - q[0])/np.abs(q[0]).max(axis=(0, 1))))
+        res.check("sat 1e12 vs no saturation: max field difference (relative)", d,
+                  d < 1e-10, "< 1e-10")
+        return res
+    if name == "cond_sat_diagonal":
+        r = {}
+        axis = ["diff_mode entropy", "ymax 0.7071067811865476", "xmax 0.08838834764831845", "Nx 16"]
+        for tag, extra in (("diag", []), ("axis", axis), ("diag_unsat", ["conduction_sat 0"]),
+                           ("axis_unsat", axis + ["conduction_sat 0"])):
+            f = run_frames(exe, name, extra, workdir, res)
+            if f is None:
+                return res
+            diag = tag.startswith("diag")
+            a0 = mode_amplitude(f[0], "s", 1.4, 1, diag)
+            r[tag] = mode_amplitude(f[-1], "s", 1.4, 1, diag)/a0
+        d = abs(r["diag"]/r["axis"] - 1.0)
+        res.check("saturated: amplitude decay diagonal / along y - 1", d, d < 1e-3, "< 1e-3")
+        d = abs(r["diag_unsat"]/r["axis_unsat"] - 1.0)
+        res.check("unsaturated: diagonal / along y - 1 (same discretisation)", d,
+                  d < 1e-4, "< 1e-4")
+        q = (1.0 - r["diag"])/(1.0 - r["diag_unsat"])
+        res.check("saturation matters: decay with / without saturation", q, q < 0.7, "< 0.7")
+        return res
+    if name == "cond_sat_rkl2":
+        out = []
+        for case in ("cond_sat_hotspot", name):
+            code, log, dt, outdir = run_variant(exe, case, [], workdir)
+            res.runtime += dt
+            if code != 0:
+                res.check(f"exit code ({case})", code, False, "= 0")
+                return res
+            out.append((read_frames(os.path.join(outdir, "grid.bin")), log))
+        te = primitives(stitch(out[0][0][-1])[2], 1.4)
+        tr = primitives(stitch(out[1][0][-1])[2], 1.4)
+        diff = float(np.max(np.abs(te[3]/te[0] - tr[3]/tr[0]))/np.max(te[3]/te[0]))
+        res.check("T rkl2 vs explicit (relative to max T)", diff, diff < 1e-3, "< 1e-3")
+        stages = [(int(a), float(b)) for a, b in RKL2_STAGES.findall(out[1][1])]
+        bad = sum(1 for sv, rv in stages if sv != rkl2_stages_for(rv))
+        res.check("stage-count lines logged", len(stages), len(stages) >= 1, ">= 1")
+        res.check("stage counts not matching (s^2 + s - 2)/4 >= ratio", bad, bad == 0, "= 0")
+        return res
+    if name == "invalid_sat":
+        for extra in ([], ["conduction_kappa 0", "conduction_sat 1"]):
+            code, log, dt, outdir = run_variant(exe, name, extra, workdir)
+            res.runtime += dt
+            tag = " ".join(extra) if extra else "conduction_sat -1"
+            res.check(f"non-zero exit code ({tag})", code, code != 0, "!= 0")
+            found = "Parameter error" in log
+            res.check(f"'Parameter error' ({tag})", int(found), found, "= 1")
         return res
     if name == "invalid_cond":
         for extra in ([], ["conduction_kappa 0.1", "conduction_n -1"],
@@ -1285,7 +1397,9 @@ def test_case(exe, name, workdir):
                                 {"euler": (0.0, 1.2), "vl2": (1.8, 2.3), "rk2": (1.8, 2.3)},
                                 [("vl2", 0.5), ("rk2", 0.5)])
     if name in ("cond_pl_steady", "cond_pl_mode", "cond_kappa_vs_chi", "cond_pl_rkl2", "cond_pl_conservation",
-                "cond_pl_wb", "cond_pl_wb_blast_amr", "invalid_cond"):
+                "cond_pl_wb", "cond_pl_wb_blast_amr", "invalid_cond", "cond_sat_steady",
+                "cond_sat_weak", "cond_sat_diagonal", "cond_sat_rkl2", "cond_sat_conservation",
+                "cond_sat_wb_blast_amr", "invalid_sat"):
         return test_cond(exe, name, workdir)
     if name in ("sts_matches_explicit", "sts_time_convergence",
                 "sts_strang_order", "sts_sound_damping", "sts_walls", "sts_wb_rest",
@@ -1452,7 +1566,7 @@ def test_case(exe, name, workdir):
         if name == "visc_dt_limited":
             found = "limited by diffusion" in log
             res.check("log reports the diffusive time-step limit", int(found), found, "= 1")
-    elif name == "cond_pl_hotspot":
+    elif name in ("cond_pl_hotspot", "cond_sat_hotspot"):
         ext = [temperature_extremes(fr, 1.4) for fr in frames]
         over = max(e[0] for e in ext)/ext[0][0] - 1.0
         res.check("max T never above the initial max (maximum principle)", over, over < 1e-3, "< 1e-3 (relative)")
@@ -1460,6 +1574,8 @@ def test_case(exe, name, workdir):
         res.check("min T never below the initial min", under, under < 1e-9, "< 1e-9 (relative)")
         cool = ext[-1][0]/ext[0][0]
         res.check("conduction cools the spot: max T(end)/max T(0)", cool, cool < 0.9, "< 0.9")
+        if name == "cond_sat_hotspot":
+            res.check("saturation slows the cooling (without it: 0.44, cond_pl_hotspot)", cool, cool > 0.6, "> 0.6")
     elif name.startswith("sts_"):
         k2 = (2.0*np.pi)**2
         stages = [(int(a), float(b)) for a, b in RKL2_STAGES.findall(log)]
@@ -1855,7 +1971,8 @@ ALL = ["sod_uniform", "sod_smr", "sod_amr", "sod_amr_level2",
        "sts_max_stages", "sts_conservation", "sts_smr", "sts_amr", "sts_walls", "sts_wb_rest", "sts_integrators",
        "sts_drag_rate", "sts_drag_stiff", "sts_drag_kolmogorov", "invalid_sts", "cond_pl_steady", "cond_pl_mode",
        "cond_kappa_vs_chi", "cond_pl_hotspot", "cond_pl_rkl2", "cond_pl_conservation", "cond_pl_wb",
-       "cond_pl_wb_blast_amr", "invalid_cond"]
+       "cond_pl_wb_blast_amr", "invalid_cond", "cond_sat_steady", "cond_sat_weak", "cond_sat_diagonal",
+       "cond_sat_hotspot", "cond_sat_rkl2", "cond_sat_conservation", "cond_sat_wb_blast_amr", "invalid_sat"]
 
 
 def main():

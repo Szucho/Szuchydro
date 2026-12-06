@@ -23,6 +23,30 @@ namespace {
     return (vel(U, b, i, jp, m) - vel(U, b, i, jm, m))/((jp - jm)*dy);
   }
 
+
+  //dT/dy and dT/dx at cell (i, j), the same stencils as ddy and ddx
+  KOKKOS_INLINE_FUNCTION
+  Real dTdy(const View4D& U, int b, int i, int j, int js, int je, Real dy, Real gm1){
+    const int jm = (j > js) ? j - 1 : j, jp = (j < je) ? j + 1 : j;
+    return (temperature(U, b, i, jp, gm1) - temperature(U, b, i, jm, gm1))/((jp - jm)*dy);
+  }
+
+  KOKKOS_INLINE_FUNCTION
+  Real dTdx(const View4D& U, int b, int i, int j, int is, int ie, Real dx, Real gm1){
+    const int im = (i > is) ? i - 1 : i, ip = (i < ie) ? i + 1 : i;
+    return (temperature(U, b, ip, j, gm1) - temperature(U, b, im, j, gm1))/((ip - im)*dx);
+  }
+
+  //saturated power-law heat flux through a face: q_cl = -kappa T^n dT/dn with the full |grad T|
+  //(normal dtn, tangential dtt) in the factor q_sat/(q_sat + |q_cl|), q_sat = sat rho T^1.5
+  KOKKOS_INLINE_FUNCTION
+  Real saturated_flux(Real kappa, Real kn, Real sat, Real rf, Real tf, Real dtn, Real dtt){
+    const Real k = kappa*Kokkos::pow(tf, kn);
+    const Real qsat = sat*rf*tf*Kokkos::sqrt(tf);
+    return -k*dtn*qsat/(qsat + k*Kokkos::sqrt(dtn*dtn + dtt*dtt));
+  }
+
+
   //d(velocity m)/dx at cell (i, j): central, one-sided in the block's first/last column
   KOKKOS_INLINE_FUNCTION
   Real ddx(const View4D& U, int b, int i, int j, int m, int is, int ie, Real dx){
@@ -59,7 +83,7 @@ void AddDiffusiveFluxes(Mesh& mesh, const View4D& U, Real gamma, const Diffusion
   View1D block_dx2 = mesh.get_block_dx2_view();
   View4D reg = mesh.get_flux_view();
   const View4D fx = F.fx, fy = F.fy;
-  const Real nu = d.nu, nub = d.nu_bulk, chi = d.chi, kappa = d.kappa, kn = d.kappa_n;
+  const Real nu = d.nu, nub = d.nu_bulk, chi = d.chi, kappa = d.kappa, kn = d.kappa_n, sat = d.sat;
   const Real gm1 = gamma - 1.0, cp = gamma/gm1;
   const bool nw = walls.extent(0) > 0;
   const WallFlags wl = walls;
@@ -83,7 +107,12 @@ void AddDiffusiveFluxes(Mesh& mesh, const View4D& U, Real gamma, const Diffusion
       const Real txy = mu*(dudy + dvdx);
       const Real tl = temperature(U, b, i - 1, j, gm1), tr = temperature(U, b, i, j, gm1);
       Real qx = -rf*cp*chi*(tr - tl)/dx;
-      if(kappa > 0.0) qx -= kappa*Kokkos::pow(0.5*(tl + tr), kn)*(tr - tl)/dx;
+      if(kappa > 0.0 && sat > 0.0){
+        const Real dtt = 0.5*(dTdy(U, b, i - 1, j, js, je, dy, gm1)
+                            + dTdy(U, b, i, j, js, je, dy, gm1));
+        qx += saturated_flux(kappa, kn, sat, rf, 0.5*(tl + tr), (tr - tl)/dx, dtt);
+      }
+      else if(kappa > 0.0) qx -= kappa*Kokkos::pow(0.5*(tl + tr), kn)*(tr - tl)/dx;
       const Real dF[4] = {0.0, -txx, -txy, -(txx*0.5*(ul + ur) + txy*0.5*(vl + vr)) + qx};
       for(int k = 1; k < 4; ++k){
         fx(b, f, jj, k) += dF[k];
@@ -111,7 +140,12 @@ void AddDiffusiveFluxes(Mesh& mesh, const View4D& U, Real gamma, const Diffusion
       const Real txy = mu*(dudy + dvdx);
       const Real tl = temperature(U, b, i, j - 1, gm1), tr = temperature(U, b, i, j, gm1);
       Real qy = -rf*cp*chi*(tr - tl)/dy;
-      if(kappa > 0.0) qy -= kappa*Kokkos::pow(0.5*(tl + tr), kn)*(tr - tl)/dy;
+      if(kappa > 0.0 && sat > 0.0){
+        const Real dtt = 0.5*(dTdx(U, b, i, j - 1, is, ie, dx, gm1)
+                            + dTdx(U, b, i, j, is, ie, dx, gm1));
+        qy += saturated_flux(kappa, kn, sat, rf, 0.5*(tl + tr), (tr - tl)/dy, dtt);
+      }
+      else if(kappa > 0.0) qy -= kappa*Kokkos::pow(0.5*(tl + tr), kn)*(tr - tl)/dy;
       const Real dF[4] = {0.0, -txy, -tyy, -(txy*0.5*(ul + ur) + tyy*0.5*(vl + vr)) + qy};
       for(int k = 1; k < 4; ++k){
         fy(b, ii, f, k) += dF[k];

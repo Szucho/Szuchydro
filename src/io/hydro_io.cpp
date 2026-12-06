@@ -83,6 +83,11 @@ SimParams readParams(const std::string& filename){ //reads in params.txt
     if(p.conduction_chi > 0.0)
       throw std::runtime_error("Parameter error: conduction_chi and conduction_kappa exclude each other");
   }
+  p.conduction_sat = optd("conduction_sat", 0.0);
+  if(p.conduction_sat < 0.0)
+    throw std::runtime_error("Parameter error: conduction_sat must be >= 0");
+  if(p.conduction_sat > 0.0 && p.conduction_kappa <= 0.0)
+    throw std::runtime_error("Parameter error: conduction_sat needs conduction_kappa");
   p.hist_interval = opti("hist_interval", 0);
   if(p.hist_interval < 0) throw std::runtime_error("Parameter error: hist_interval must be >= 0 (0 = no history)");
   if(p.viscosity_nu < 0.0 || p.viscosity_bulk < 0.0 || p.conduction_chi < 0.0)

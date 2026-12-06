@@ -58,7 +58,7 @@ struct SimParams {
   //diffusion: kinematic shear and bulk viscosity, thermal diffusivity; 0 = off
   Real viscosity_nu = 0.0, viscosity_bulk = 0.0, conduction_chi = 0.0;
   //power-law conductivity q = -kappa T^n grad T (code units, see solver/diffusion.hpp); 0 = off
-  Real conduction_kappa = 0.0, conduction_n = 2.5;
+  Real conduction_kappa = 0.0, conduction_n = 2.5, conduction_sat = 0.0; //sat: saturation, 0 = off
   Real cfl_diff = 0.5; //safety factor of the explicit diffusive time-step limit
   int hist_interval = 0; //history.hst: a line every N steps (0 = no history file)
   //diffusion time integration: explicit (inside the hydro stages) or rkl2 (RKL2 super-time-stepping,
