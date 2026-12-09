@@ -91,7 +91,7 @@ void hydrostatic_ghost(const View4D& U, const View3D& phi, Real gamma,
 //barotropic ghost cell (M3b.2): rho and p of the interior cell's own equilibrium, extrapolated
 KOKKOS_INLINE_FUNCTION
 void hydrostatic_ghost_baro(const View4D& U, const View3D& phi, Real gamma, const WBEquilibrium& e,
-                            int b, int gi, int gj, int ii, int jj){
+                            int b, int gi, int gj, int ii, int jj, int nvar){
   const Real rho_in = U(b, ii, jj, IDN);
   const Real p_in = (gamma - 1.0)*(U(b, ii, jj, IEN) - 0.5*(U(b, ii, jj, IM1)*U(b, ii, jj, IM1)
                                                           + U(b, ii, jj, IM2)*U(b, ii, jj, IM2))/rho_in);
@@ -103,6 +103,8 @@ void hydrostatic_ghost_baro(const View4D& U, const View3D& phi, Real gamma, cons
   U(b, gi, gj, IM1) = rho*u;
   U(b, gi, gj, IM2) = rho*v;
   U(b, gi, gj, IEN) = p/(gamma - 1.0) + 0.5*rho*(u*u + v*v);
+  //passive variables: the mirrored specific value s
+  for(int k = (int)NVAR; k < nvar; ++k) U(b, gi, gj, k) = rho*(U(b, gi, gj, k)/rho_old);
 }
 
 WallFlags HydrostaticWallFlags(Mesh& mesh, const GridBC& bc){
@@ -135,16 +137,17 @@ void ApplyHydrostaticGhosts(Mesh& mesh, const View3D& phi, const GridBC& bc,
 
   //x-walls: ghost columns, interior rows; y-walls: ghost rows, interior columns
   const WBEquilibrium e = eq;                  //plain struct copied into the kernels
+  const int nvar = mesh.inputs().nvar;
   Kokkos::parallel_for("HydrostaticGhostsX",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, js, 0}, {n_active, je + 1, ng}),
     KOKKOS_LAMBDA(const int b, const int j, const int g){
-      if(hw(b, 0)) hydrostatic_ghost_baro(U, phi, gamma, e, b, is - 1 - g, j, is, j);
-      if(hw(b, 1)) hydrostatic_ghost_baro(U, phi, gamma, e, b, ie + 1 + g, j, ie, j);
+      if(hw(b, 0)) hydrostatic_ghost_baro(U, phi, gamma, e, b, is - 1 - g, j, is, j, nvar);
+      if(hw(b, 1)) hydrostatic_ghost_baro(U, phi, gamma, e, b, ie + 1 + g, j, ie, j, nvar);
     });
   Kokkos::parallel_for("HydrostaticGhostsY",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, is, 0}, {n_active, ie + 1, ng}),
     KOKKOS_LAMBDA(const int b, const int i, const int g){
-      if(hw(b, 2)) hydrostatic_ghost_baro(U, phi, gamma, e, b, i, js - 1 - g, i, js);
-      if(hw(b, 3)) hydrostatic_ghost_baro(U, phi, gamma, e, b, i, je + 1 + g, i, je);
+      if(hw(b, 2)) hydrostatic_ghost_baro(U, phi, gamma, e, b, i, js - 1 - g, i, js, nvar);
+      if(hw(b, 3)) hydrostatic_ghost_baro(U, phi, gamma, e, b, i, je + 1 + g, i, je, nvar);
     });
 }

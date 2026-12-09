@@ -65,6 +65,11 @@ struct SimParams {
   //Strang-split); sts_max_stages caps the RKL2 stages per half step
   std::string diffusion_integrator = "explicit";
   int sts_max_stages = 50;
+  //passive scalars rho*s (index NVAR on), advected with the mass flux; initial s from
+  //scalar_profile (zero, one, sine_x, sine_y, step_x, gauss) unless a problem sets it; extra.bin
+  int passive_scalars = 0;
+  std::string scalar_profile = "zero";
+  Real scalar_x0 = 0.5, scalar_width = 0.1;
   //reconstruction: limiter (minmod, vanleer, superbee, mc) and variables (conserved, primitive)
   ReconOptions recon;
   //time integrator (euler, vl2, rk2), checked when integrator is created
@@ -95,4 +100,8 @@ void setupOutputDir(const std::string& dir);
 void writeMetadata(const std::string& outdir, const SimParams& par);
 std::ofstream openGridFile(const std::string& outdir, Mesh& mesh);
 void writeFrame(std::ofstream& f, Mesh& mesh, Real t);
+//extra.bin: the variables beyond the hydro ones, per frame t, their count, then per block
+//(same order as grid.bin) every interior cell; opened only with nvar > NVAR
+std::ofstream openExtraFile(const std::string& outdir);
+void writeExtraFrame(std::ofstream& f, Mesh& mesh, Real t);
 void setDirichletStates(GridBC& bc, const SimParams& p);

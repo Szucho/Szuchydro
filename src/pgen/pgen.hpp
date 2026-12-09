@@ -65,6 +65,9 @@ struct ProblemHooks{
 //continuous), for any problem that calls it; no cool_lambda0 = no cooling (pgen/cooling_params.cpp)
 void PowerLawCoolingFromParams(const SimParams& par, ProblemHooks& hooks);
 
+//passive scalars rho*s from scalar_profile, after the problem's initial state (pgen/passive.cpp)
+void InitPassiveScalars(Mesh& mesh, const SimParams& par);
+
 //the initial condition has to be set up
 using ProblemInit = void (*)(Mesh& mesh, const SimParams& par, ProblemHooks& hooks);
 

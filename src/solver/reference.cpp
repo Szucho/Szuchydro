@@ -53,9 +53,15 @@ void ReferenceEquilibrium::to_deviation(Mesh& mesh, Real gamma) const{
   const int ni = mesh.inputs().nx1_block + 2*ng, nj = mesh.inputs().nx2_block + 2*ng;
   View4D U = mesh.get_data_view();
   const View3D rho = rho_, p = p_;
+  const int nvar = mesh.inputs().nvar;
   Kokkos::parallel_for("ToDeviation",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {n_active, ni, nj}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
+      //passive variables travel as specific values s = q/rho:
+      //ghost cells interpolated across levels then match the ghost density from reference + deviation (q = c rho stays so)
+      const Real rho_full = U(b, i, j, IDN);
+      if(rho_full != 0.0)
+        for(int k = (int)NVAR; k < nvar; ++k) U(b, i, j, k) /= rho_full;
       U(b, i, j, IDN) -= rho(b, i, j);
       U(b, i, j, IEN) -= p(b, i, j)/(gamma - 1.0);  //the reference is at rest: no momentum, no kinetic energy
     });
@@ -68,11 +74,13 @@ void ReferenceEquilibrium::from_deviation(Mesh& mesh, Real gamma) const{
   const int ni = mesh.inputs().nx1_block + 2*ng, nj = mesh.inputs().nx2_block + 2*ng;
   View4D U = mesh.get_data_view();
   const View3D rho = rho_, p = p_;
+  const int nvar = mesh.inputs().nvar;
   Kokkos::parallel_for("FromDeviation",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {n_active, ni, nj}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
       U(b, i, j, IDN) += rho(b, i, j);
       U(b, i, j, IEN) += p(b, i, j)/(gamma - 1.0);
+      for(int k = (int)NVAR; k < nvar; ++k) U(b, i, j, k) *= U(b, i, j, IDN);
     });
 }
 
@@ -277,6 +285,7 @@ void ReferenceEquilibrium::prolong_on_reference(Mesh& mesh, Real gamma, const Vi
   View4D U = mesh.get_data_view();
   const View3D rho = rho_, p = p_, rho_o = rho_old_, p_o = p_old_;
   const Real gm1 = gamma - 1.0;
+  const int nvar = mesh.inputs().nvar;
   Kokkos::parallel_for("ProlongOnReference",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, ng, ng}, {n_active, ng + nx1, ng + nx2}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
@@ -297,6 +306,10 @@ void ReferenceEquilibrium::prolong_on_reference(Mesh& mesh, Real gamma, const Vi
         U(b, i, j, k) = ref_cons(rho, p, b, i, j, k, gm1) - avg + ref_cons(rho_o, p_o, s, ci, cj, k, gm1) + dc
                       + oi*minmod(dc - dl, dr - dc) + oj*minmod(dc - db, dt - dc);
       }
+      //passive variables: the parent's specific value times the child's density 
+      //(conservative: the children's densities average to the parent's, q = c rho stays exactly so)
+      for(int k = (int)NVAR; k < nvar; ++k)
+        U(b, i, j, k) = U(b, i, j, IDN)*old_data(s, ci, cj, k)/old_data(s, ci, cj, IDN);
     });
 }
 

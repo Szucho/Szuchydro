@@ -43,9 +43,10 @@ Mesh::Mesh(const MeshInputs& in) : in_(in){
   block_dx2_view_ = View1D("block_dx2", in_.max_blocks);
   host_block_dx1_ = Kokkos::create_mirror_view(block_dx1_view_);
   host_block_dx2_ = Kokkos::create_mirror_view(block_dx2_view_);
-  data_view_      = View4D("data_view", in_.max_blocks, total_cells_i, total_cells_j, NVAR);
-  data_next_view_ = View4D("data_next_view", in_.max_blocks, total_cells_i, total_cells_j, NVAR);
-  flux_view_      = View4D("flux_view", in_.max_blocks, 4, max_tangent, NVAR);
+  data_view_      = View4D("data_view", in_.max_blocks, total_cells_i, total_cells_j, in_.nvar);
+  data_next_view_ = View4D("data_next_view", in_.max_blocks, total_cells_i, total_cells_j, in_.nvar);
+  flux_view_      = View4D("flux_view", in_.max_blocks, 4, max_tangent, in_.nvar);
+
   
   neighbor_gid_   = IntView2D("neighbor_gid", in_.max_blocks, 4);
   neighbor_level_ = IntView2D("neighbor_level", in_.max_blocks, 4);
@@ -335,6 +336,7 @@ Real MeshBlock::x2v(int j) const {
 void ExchangeGhostZones(Mesh& mesh){
   int n_active = mesh.num_active_blocks();
   if (n_active == 0) return;
+  const int nvar = mesh.inputs().nvar;
 
   View4D data = mesh.get_data_view();
   IntView2D n_gid = mesh.get_neighbor_gid_view();
@@ -366,16 +368,16 @@ void ExchangeGhostZones(Mesh& mesh){
         //direct copy for matching resolution neighbors
         if(face == FaceDir::XP){
           for(int g = 0; g < nghost; ++g)
-            for(size_t k = 0; k < NVAR; ++k) data(a_slot, ie + 1 + g, js + t, k) = data(b_slot, is + g, js + t, k);
+            for(int k = 0; k < nvar; ++k) data(a_slot, ie + 1 + g, js + t, k) = data(b_slot, is + g, js + t, k);
         }else if(face == FaceDir::XM){
           for(int g = 0; g < nghost; ++g)
-              for(size_t k = 0; k < NVAR; ++k) data(a_slot, is - 1 - g, js + t, k) = data(b_slot, ie - g, js + t, k);
+              for(int k = 0; k < nvar; ++k) data(a_slot, is - 1 - g, js + t, k) = data(b_slot, ie - g, js + t, k);
         }else if(face == FaceDir::YP){
           for(int g = 0; g < nghost; ++g)
-            for(size_t k = 0; k < NVAR; ++k) data(a_slot, is + t, je + 1 + g, k) = data(b_slot, is + t, js + g, k);
+            for(int k = 0; k < nvar; ++k) data(a_slot, is + t, je + 1 + g, k) = data(b_slot, is + t, js + g, k);
         }else if(face == FaceDir::YM){
           for(int g = 0; g < nghost; ++g)
-            for(size_t k = 0; k < NVAR; ++k) data(a_slot, is + t, js - 1 - g, k) = data(b_slot, is + t, je - g, k);
+            for(int k = 0; k < nvar; ++k) data(a_slot, is + t, js - 1 - g, k) = data(b_slot, is + t, je - g, k);
         }
       } 
       else if(lvl == static_cast<int>(NeighborLevel::Coarser)){
@@ -398,7 +400,7 @@ void ExchangeGhostZones(Mesh& mesh){
         for(int g = 0; g < nghost; ++g){
           if(face == FaceDir::XP){
             int coarse_i = is + g/2;
-            for(size_t k = 0; k < NVAR; ++k) {
+            for(int k = 0; k < nvar; ++k) {
               Real q_center = data(b_slot, coarse_i, c_idx, k);
               Real q_left   = data(b_slot, coarse_i, c_left, k);
               Real q_right  = data(b_slot, coarse_i, c_right, k);
@@ -407,7 +409,7 @@ void ExchangeGhostZones(Mesh& mesh){
             }
           }else if(face == FaceDir::XM){
             int coarse_i = ie - g/2;
-            for(size_t k = 0; k < NVAR; ++k) {
+            for(int k = 0; k < nvar; ++k) {
               Real q_center = data(b_slot, coarse_i, c_idx, k);
               Real q_left   = data(b_slot, coarse_i, c_left, k);
               Real q_right  = data(b_slot, coarse_i, c_right, k);
@@ -416,7 +418,7 @@ void ExchangeGhostZones(Mesh& mesh){
             }
           }else if(face == FaceDir::YP){
             int coarse_j = js + g/2;
-            for(size_t k = 0; k < NVAR; ++k) {
+            for(int k = 0; k < nvar; ++k) {
               Real q_center = data(b_slot, c_idx, coarse_j, k);
               Real q_left   = data(b_slot, c_left, coarse_j, k);
               Real q_right  = data(b_slot, c_right, coarse_j, k);
@@ -425,7 +427,7 @@ void ExchangeGhostZones(Mesh& mesh){
             }
           }else if(face == FaceDir::YM){
             int coarse_j = je - g/2;
-            for(size_t k = 0; k < NVAR; ++k) {
+            for(int k = 0; k < nvar; ++k) {
               Real q_center = data(b_slot, c_idx, coarse_j, k);
               Real q_left   = data(b_slot, c_left, coarse_j, k);
               Real q_right  = data(b_slot, c_right, coarse_j, k);
@@ -447,19 +449,19 @@ void ExchangeGhostZones(Mesh& mesh){
         for(int g = 0; g < nghost; ++g){
           int fn0 = 2*g, fn1 = 2*g + 1;
           if(face == FaceDir::XP){
-            for(size_t k = 0; k < NVAR; ++k)
+            for(int k = 0; k < nvar; ++k)
               data(a_slot, ie + 1 + g, js + t, k) = 0.25*(data(b_slot_f, is + fn0, js + tb, k) + data(b_slot_f, is + fn0, js + tb + 1, k) +
                                                           data(b_slot_f, is + fn1, js + tb, k) + data(b_slot_f, is + fn1, js + tb + 1, k));
           }else if(face == FaceDir::XM){
-            for(size_t k = 0; k < NVAR; ++k)
+            for(int k = 0; k < nvar; ++k)
               data(a_slot, is - 1 - g, js + t, k) = 0.25*(data(b_slot_f, ie - fn0, js + tb, k) + data(b_slot_f, ie - fn0, js + tb + 1, k) +
                                                           data(b_slot_f, ie - fn1, js + tb, k) + data(b_slot_f, ie - fn1, js + tb + 1, k));
           }else if(face == FaceDir::YP){
-            for(size_t k = 0; k < NVAR; ++k)
+            for(int k = 0; k < nvar; ++k)
               data(a_slot, is + t, je + 1 + g, k) = 0.25*(data(b_slot_f, is + tb, js + fn0, k) + data(b_slot_f, is + tb + 1, js + fn0, k) +
                                                           data(b_slot_f, is + tb, js + fn1, k) + data(b_slot_f, is + tb + 1, js + fn1, k));
           }else if(face == FaceDir::YM){
-            for(size_t k = 0; k < NVAR; ++k)
+            for(int k = 0; k < nvar; ++k)
               data(a_slot, is + t, js - 1 - g, k) = 0.25*(data(b_slot_f, is + tb, je - fn0, k) + data(b_slot_f, is + tb + 1, je - fn0, k) +
                                                           data(b_slot_f, is + tb, je - fn1, k) + data(b_slot_f, is + tb + 1, je - fn1, k));
           }
@@ -473,6 +475,7 @@ void ExchangeGhostZones(Mesh& mesh){
 void ApplyReflux(Mesh& mesh, Real dt){
   int n_active = mesh.num_active_blocks();
   if (n_active == 0) return;
+  const int nvar = mesh.inputs().nvar;
 
   View4D data = mesh.get_data_view();
   View4D flux = mesh.get_flux_view();
@@ -516,7 +519,7 @@ void ApplyReflux(Mesh& mesh, Real dt){
       size_t ai = (face == FaceDir::XP) ? ie : (face == FaceDir::XM) ? is : (is + t_idx);
       size_t aj = (face == FaceDir::YP) ? je : (face == FaceDir::YM) ? js : (js + t_idx);
 
-      for(size_t k = 0; k < NVAR; ++k){
+      for(int k = 0; k < nvar; ++k){
         Real f_eff = 0.5*(flux(b_slot, opp, tb, k) + flux(b_slot, opp, tb + 1, k));
         //corner cells get corrected by two faces at once -> atomic
         Kokkos::atomic_add(&data(a_slot, ai, aj, k), sign*(dt/d)*(flux(a_slot, fi, t_idx, k) - f_eff));
@@ -565,6 +568,7 @@ void Mesh::CaptureInitialState(){
 void Mesh::TransferSolution(const std::vector<std::unique_ptr<MeshBlock>>& old_blocks, 
                             const View4D& old_data){
   View4D new_data = data_view_;
+  const int nvar = in_.nvar;
   int nghost = in_.nghost;
   int nx1 = in_.nx1_block;
   int nx2 = in_.nx2_block;
@@ -591,7 +595,7 @@ void Mesh::TransferSolution(const std::vector<std::unique_ptr<MeshBlock>>& old_b
         "TransferDirect",
         Kokkos::MDRangePolicy<Kokkos::Rank<2>>({0, 0}, {nx1 + 2*nghost, nx2 + 2*nghost}),
         KOKKOS_LAMBDA(int i, int j){
-          for (size_t k = 0; k < NVAR; ++k){
+          for(int k = 0; k < nvar; ++k){
             new_data(new_slot, i, j, k) = old_data(old_slot, i, j, k);
           }
         }
@@ -626,7 +630,7 @@ void Mesh::TransferSolution(const std::vector<std::unique_ptr<MeshBlock>>& old_b
           Real sub_offset_i = (local_i%2 == 0) ? -0.25 : 0.25;
           Real sub_offset_j = (local_j%2 == 0) ? -0.25 : 0.25;
 
-          for (size_t k = 0; k < NVAR; ++k) {
+          for(int k = 0; k < nvar; ++k){
             Real q_center = old_data(old_parent_slot, coarse_i, coarse_j, k);
             Real slope_i = minmod(q_center - old_data(old_parent_slot, coarse_i - 1, coarse_j, k),
                                   old_data(old_parent_slot, coarse_i + 1, coarse_j, k) - q_center);
@@ -672,7 +676,7 @@ void Mesh::TransferSolution(const std::vector<std::unique_ptr<MeshBlock>>& old_b
 
           int child_slot = old_child_slots[q];
 
-          for(size_t k = 0; k < NVAR; ++k){
+          for(int k = 0; k < nvar; ++k){
             //avg 2x2 fine cells into single coarse cell
             Real val00 = old_data(child_slot, fine_i,     fine_j,     k);
             Real val10 = old_data(child_slot, fine_i + 1, fine_j,     k);

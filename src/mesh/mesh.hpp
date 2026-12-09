@@ -137,6 +137,7 @@ struct MeshInputs {
     int nx1_block = 0, nx2_block = 0;
     int nghost = 2;
     int max_blocks = 256;
+    int nvar = (int)NVAR; //evolved variables: NVAR hydro + passive (runtime)
     bool periodic_x1 = false, periodic_x2 = false;
     std::vector<RefinementRegion> refine_regions;
 };

@@ -102,6 +102,30 @@ def read_frames(path):
             frames.append((t, blocks, arrs))
     return frames
 
+
+def read_extra(outdir, frames):
+    """extra.bin next to grid.bin: per frame t, the count n of extra variables, then every interior
+    cell of every block (block order and sizes from the matching grid.bin frame). Returns per frame
+    a list of arrays (nx1, nx2, n)."""
+    out = []
+    with open(os.path.join(outdir, "extra.bin"), "rb") as f:
+        for fr in frames:
+            t, n = struct.unpack("<dQ", f.read(16))
+            out.append([np.frombuffer(f.read(b[7]*b[8]*n*8), dtype="<f8").reshape(b[7], b[8], n)
+                        for b in fr[1]])
+    return out
+
+
+def scalar_fields(frame, extra, k = 0):
+    """specific scalar s = (rho s)/rho of extra variable k per block, rho s, and the cell volumes"""
+    s, vol, rhos = [], [], []
+    for b, a, e in zip(frame[1], frame[2], extra):
+        s.append(e[:, :, k]/a[:, :, 0])
+        rhos.append(e[:, :, k])
+        vol.append((b[4] - b[3])/b[7]*(b[6] - b[5])/b[8])
+    return s, rhos, vol
+
+
 def totals(frame):
     #volume integrals of all conserved quantities (exact over mixed refinement levels)
     _, blocks, arrs = frame
@@ -1119,6 +1143,104 @@ def mean_temperature(frame, gamma):
     return float(T.mean()), float((T.max() - T.min())/T.mean())
 
 
+def test_scalar(exe, name, workdir):
+    """The passive-scalar tests (several runs each)."""
+    res = Result(name)
+    res.runtime, res.outdir = 0.0, None
+
+    def run(case, extra):
+        code, log, dt, outdir = run_variant(exe, case, extra, workdir)
+        res.runtime += dt
+        if code != 0:
+            res.check(f"exit code ({case} {' '.join(extra)})", code, False, "= 0")
+            return None
+        fr = read_frames(os.path.join(outdir, "grid.bin"))
+        return fr, read_extra(outdir, fr)
+
+    def flat(frame, extra):
+        return np.concatenate([a.ravel() for a in scalar_fields(frame, extra)[0]])
+
+    if name == "scalar_advect":
+        errs = []
+        for N in (32, 64, 128):
+            out = run(name, [f"Nx {N}", f"Ny {N//2}"])
+            if out is None:
+                return res
+            fr, ex = out
+            errs.append(float(np.mean(np.abs(flat(fr[-1], ex[-1]) - flat(fr[0], ex[0])))))
+        res.check("L1 error after one period, N = 128", errs[2], errs[2] < 1e-3, "< 1e-3")
+        order = float(np.log2(errs[1]/errs[2])) if errs[2] > 0.0 else 0.0
+        res.check("order of convergence (L1, N 64 -> 128)", order, order >= 1.8, ">= 1.8")
+        return res
+    if name == "scalar_consistency":
+        one = ["passive_scalars 1", "scalar_profile one"]
+        runs = [(name, []), ("sod_smr", one), ("wb_amr_pulse_far", one), ("contact_primitive", one),
+                ("cond_pl_wb_blast_amr", one + ["diffusion_integrator rkl2"]),
+                ("visc_shear_decay", one + ["diffusion_integrator rkl2"])]
+        for case, extra in runs:
+            out = run(case, extra)
+            if out is None:
+                return res
+            fr, ex = out
+            dev = max(float(np.max(np.abs(flat(f, e) - 1.0))) for f, e in zip(fr, ex))
+            res.check(f"{case}: max |s - 1|", dev, dev < 1e-13, "< 1e-13")
+        return res
+    if name == "scalar_conservation":
+        gauss = ["passive_scalars 1", "scalar_profile gauss", "scalar_x0 0.0", "scalar_width 0.2"]
+        for case, extra in ((name, []), ("sod_amr", gauss + ["n_frames 5"])):
+            out = run(case, extra)
+            if out is None:
+                return res
+            fr, ex = out
+            tot = []
+            for f, e in zip(fr, ex):
+                s, rhos, vol = scalar_fields(f, e)
+                tot.append(sum(float(r.sum())*v for r, v in zip(rhos, vol)))
+            d = abs(tot[-1]/tot[0] - 1.0)
+            tag = "AMR, Sod" if extra else "SMR"
+            res.check(f"total rho s conserved ({tag})", d, d < 1e-12, "< 1e-12")
+            mixed = sum(1 for f in fr if len(set(b[0] for b in f[1])) > 1)
+            res.check(f"snapshots with level boundaries ({tag})", mixed, mixed >= 2, ">= 2")
+        return res
+    if name == "scalar_wb":
+        out = run(name, [])
+        if out is None:
+            return res
+        fr, ex = out
+        vmax = 0.0
+        for f in fr:
+            x, y, Q = stitch(f)
+            rho, u, v, p = primitives(Q, 1.4)
+            vmax = max(vmax, float(np.max(np.hypot(u, v)/np.sqrt(1.4*p/rho))))
+        res.check("at rest: max |v|/cs", vmax, vmax < 1e-12, "< 1e-12")
+        a0, a1 = flat(fr[0], ex[0]), flat(fr[-1], ex[-1])
+        d = float(np.max(np.abs(a1 - a0))) if a0.shape == a1.shape else 1.0
+        res.check("scalar unchanged (max |ds|)", d, d < 1e-12, "< 1e-12")
+        return res
+    if name == "scalar_contact":
+        out = run(name, [])
+        if out is None:
+            return res
+        fr, ex = out
+        lo = min(float(np.min(flat(f, e))) for f, e in zip(fr, ex))
+        hi = max(float(np.max(flat(f, e))) for f, e in zip(fr, ex))
+        res.check("min s (no undershoot)", lo, lo > -1e-12, "> -1e-12")
+        res.check("max s (no overshoot)", hi, hi < 1.0 + 1e-12, "< 1 + 1e-12")
+        grow = float(np.mean(flat(fr[-1], ex[-1])) - np.mean(flat(fr[0], ex[0])))
+        res.check("the step moved (mean s grew)", grow, grow > 0.1, "> 0.1")
+        return res
+    if name == "invalid_scalar":
+        for extra in ([], ["passive_scalars 3"], ["passive_scalars 1", "scalar_profile spiral"]):
+            code, log, dt, outdir = run_variant(exe, name, extra, workdir)
+            res.runtime += dt
+            tag = " ".join(extra) if extra else "passive_scalars -1"
+            res.check(f"non-zero exit code ({tag})", code, code != 0, "!= 0")
+            found = "Parameter error" in log
+            res.check(f"'Parameter error' ({tag})", int(found), found, "= 1")
+        return res
+    return None
+
+
 def test_cool(exe, name, workdir):
     """The exact-cooling tests (several runs or analytic comparisons each)."""
     res = Result(name)
@@ -1539,6 +1661,9 @@ def test_case(exe, name, workdir):
                 "cond_sat_weak", "cond_sat_diagonal", "cond_sat_rkl2", "cond_sat_conservation",
                 "cond_sat_wb_blast_amr", "invalid_sat"):
         return test_cond(exe, name, workdir)
+    if name in ("scalar_advect", "scalar_consistency", "scalar_conservation", "scalar_wb",
+                "scalar_contact", "invalid_scalar"):
+        return test_scalar(exe, name, workdir)
     if name in ("cool_powerlaw", "cool_floor", "cool_broken", "cool_dt_independent",
                 "cool_strang_order", "cool_budget", "cool_wb_floor", "invalid_cool"):
         return test_cool(exe, name, workdir)
@@ -2115,7 +2240,8 @@ ALL = ["sod_uniform", "sod_smr", "sod_amr", "sod_amr_level2",
        "cond_pl_wb_blast_amr", "invalid_cond", "cond_sat_steady", "cond_sat_weak", "cond_sat_diagonal",
        "cond_sat_hotspot", "cond_sat_rkl2", "cond_sat_conservation", "cond_sat_wb_blast_amr", "invalid_sat",
        "cool_powerlaw", "cool_floor", "cool_broken", "cool_dt_independent", "cool_strang_order", "cool_budget",
-       "cool_wb_floor", "invalid_cool"]
+       "cool_wb_floor", "invalid_cool", "scalar_advect", "scalar_consistency", "scalar_conservation", "scalar_wb",
+       "scalar_contact", "invalid_scalar"]
 
 
 def main():

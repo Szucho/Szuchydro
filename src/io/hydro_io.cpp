@@ -4,6 +4,7 @@
 #include "mesh/mesh.hpp"
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 /*
  * Here we handle input output
@@ -96,6 +97,20 @@ SimParams readParams(const std::string& filename){ //reads in params.txt
   if(p.diffusion_integrator != "explicit" && p.diffusion_integrator != "rkl2")
     throw std::runtime_error("Parameter error: unknown diffusion_integrator '" + p.diffusion_integrator +
                              "' (explicit, rkl2)");
+  p.passive_scalars = opti("passive_scalars", 0);
+  if(p.passive_scalars < 0 || p.passive_scalars > NVAR_MAX - (int)NVAR)
+    throw std::runtime_error("Parameter error: passive_scalars must be between 0 and "
+                             + std::to_string(NVAR_MAX - (int)NVAR));
+  if(p.passive_scalars > 0){ //read only with scalars
+    p.scalar_profile = has("scalar_profile") ? get("scalar_profile") : "zero";
+    const std::string sp = p.scalar_profile;
+    if(sp != "zero" && sp != "one" && sp != "sine_x" && sp != "sine_y" && sp != "step_x"
+       && sp != "gauss")
+      throw std::runtime_error("Parameter error: unknown scalar_profile '" + sp
+                               + "' (zero, one, sine_x, sine_y, step_x, gauss)");
+    p.scalar_x0 = optd("scalar_x0", 0.5);
+    p.scalar_width = optd("scalar_width", 0.1);
+  }
   if(p.diffusion_integrator == "rkl2"){ //read only with rkl2
     p.sts_max_stages = opti("sts_max_stages", 50);
     if(p.sts_max_stages < 2) throw std::runtime_error("Parameter error: sts_max_stages must be >= 2");
@@ -235,6 +250,35 @@ std::ofstream openGridFile(const std::string& outdir, Mesh& mesh){
   if(!f) throw std::runtime_error("Cannot open grid output file: " + path);
   return f;
 }
+
+
+std::ofstream openExtraFile(const std::string& outdir){
+  std::string path = outdir + "/extra.bin";
+  std::ofstream f(path, std::ios::binary);
+  if(!f) throw std::runtime_error("Cannot open extra output file: " + path);
+  return f;
+}
+
+void writeExtraFrame(std::ofstream& f, Mesh& mesh, Real t){
+  const double t_out = t;
+  const uint64_t n_extra = (uint64_t)(mesh.inputs().nvar - (int)NVAR);
+  f.write(reinterpret_cast<const char*>(&t_out), sizeof(double));
+  f.write(reinterpret_cast<const char*>(&n_extra), sizeof(uint64_t));
+  View4D device_data = mesh.get_data_view();
+  HostView4D host_data = Kokkos::create_mirror_view(device_data);
+  Kokkos::deep_copy(host_data, device_data);
+  std::vector<double> cell(n_extra);
+  for(const auto& bptr : mesh.blocks()){
+    const MeshBlock& b = *bptr;
+    for(int i = b.is; i <= b.ie; i++){
+      for(int j = b.js; j <= b.je; j++){
+        for(uint64_t k = 0; k < n_extra; ++k) cell[k] = host_data(b.slot_id, i, j, NVAR + k);
+        f.write(reinterpret_cast<const char*>(cell.data()), sizeof(double)*n_extra);
+      }
+    }
+  }
+}
+
 
 //writing into grid.bin
 void writeFrame(std::ofstream& f, Mesh& mesh, Real t){

@@ -7,9 +7,9 @@
 SuperTimeStepper::SuperTimeStepper(const MeshInputs& in, int max_stages) : max_stages_(max_stages){
   F_ = AllocateFaceFluxes(in);
   const int ni = in.nx1_block + 2*in.nghost, nj = in.nx2_block + 2*in.nghost;
-  y0_ = View4D("sts_y0", in.max_blocks, ni, nj, NVAR);
-  ym2_ = View4D("sts_ym2", in.max_blocks, ni, nj, NVAR);
-  l0_ = View4D("sts_l0", in.max_blocks, ni, nj, NVAR);
+  y0_ = View4D("sts_y0", in.max_blocks, ni, nj, in.nvar);
+  ym2_ = View4D("sts_ym2", in.max_blocks, ni, nj, in.nvar);
+  l0_ = View4D("sts_l0", in.max_blocks, ni, nj, in.nvar);
 }
 
 int SuperTimeStepper::StagesFor(Real ratio){
@@ -58,15 +58,17 @@ void SuperTimeStepper::Stage(Mesh& mesh, Real tau, Real mu, Real nu, Real mut, R
   View1D bdx2 = mesh.get_block_dx2_view();
   const View4D fx = F_.fx, fy = F_.fy, y0 = y0_, ym2 = ym2_, l0 = l0_;
   const Real c0 = 1.0 - mu - nu;
+  const int nvar = mesh.inputs().nvar;
   Kokkos::parallel_for("RKL2Stage",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, ng, ng}, {n_active, ng + nx1, ng + nx2}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
       const Real dx = bdx1(b), dy = bdx2(b);
       const int fi = i - ng, fj = j - ng;
       //the cell's current state, read before any component is overwritten
-      Real q[NVAR];
-      for(int k = 0; k < (int)NVAR; ++k) q[k] = U(b, i, j, k);
-      for(int k = 0; k < (int)NVAR; ++k){
+      //(passive variables take the same stages with L = 0, so q = c rho stays exactly so)
+      Real q[NVAR_MAX];
+      for(int k = 0; k < nvar; ++k) q[k] = U(b, i, j, k);
+      for(int k = 0; k < nvar; ++k){
         //L of the current state: -div of the diffusive fluxes, plus the linear drag
         Real L = -(fx(b, fi + 1, fj, k) - fx(b, fi, fj, k))/dx - (fy(b, fi, fj + 1, k) - fy(b, fi, fj, k))/dy;
         if(k == IM1 || k == IM2) L -= drag*q[k];

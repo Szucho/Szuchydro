@@ -6,9 +6,22 @@
 //allocate the fluxes in x, y direcionts
 FaceFluxes AllocateFaceFluxes(const MeshInputs& in){
   FaceFluxes F;
-  F.fx = View4D("face_flux_x", in.max_blocks, in.nx1_block + 1, in.nx2_block, NVAR);
-  F.fy = View4D("face_flux_y", in.max_blocks, in.nx1_block, in.nx2_block + 1, NVAR);
+  F.fx = View4D("face_flux_x", in.max_blocks, in.nx1_block + 1, in.nx2_block, in.nvar);
+  F.fy = View4D("face_flux_y", in.max_blocks, in.nx1_block, in.nx2_block + 1, in.nvar);
   return F;
+}
+
+//passive variable (index >= NVAR) at a face:
+//the mass flux carries the upwind face value of the specific quantity q_k/rho,
+//reconstructed like the hydro variables (q_k = c rho stays exactly so)
+KOKKOS_INLINE_FUNCTION
+Real passive_flux(Real mass_flux, Real sm2, Real sm1, Real s0, Real sp1, Real dk, int limiter, bool fo){
+  Real sl = sm1, sr = s0;
+  if(!fo){
+    sl += 0.5*dk*limited_slope(Vec4{sm2}, Vec4{sm1}, Vec4{s0}, dk, limiter)[0];
+    sr -= 0.5*dk*limited_slope(Vec4{sm1}, Vec4{s0}, Vec4{sp1}, dk, limiter)[0];
+  }
+  return mass_flux*((mass_flux >= 0.0) ? sl : sr);
 }
 
 //then compute them
@@ -22,6 +35,7 @@ void ComputeFluxes(Mesh& mesh, const View4D& U, Real gamma, const ReconOptions& 
   const int nx2 = mesh.inputs().nx2_block;
   const int ng  = mesh.inputs().nghost;
   const int is = ng, js = ng;
+  const int nvar = mesh.inputs().nvar;
 
   View4D flux_face = mesh.get_flux_view(); //block-edge fluxes for refluxing
   View1D block_dx1 = mesh.get_block_dx1_view();
@@ -76,6 +90,11 @@ void ComputeFluxes(Mesh& mesh, const View4D& U, Real gamma, const ReconOptions& 
         flux[IEN] = 0.0;
       }
       for(size_t k = 0; k < NVAR; ++k) fx(b, f, jj, k) = flux[k];
+      //passive flux
+      for(int k = (int)NVAR; k < nvar; ++k)
+        fx(b, f, jj, k) = passive_flux(flux[IDN], U(b, i - 2, j, k)/m2[IDN],
+                                       U(b, i - 1, j, k)/m1[IDN], U(b, i, j, k)/c0[IDN],
+                                       U(b, i + 1, j, k)/p1[IDN], block_dx1(b), opt.limiter, fo);
       //flux register (refluxing at refinement boundaries):
       //with well-balancing it stores the momentum
       //flux MINUS this block's own hydrostatic face pressure p0,
@@ -89,6 +108,8 @@ void ComputeFluxes(Mesh& mesh, const View4D& U, Real gamma, const ReconOptions& 
           hyd = wb_p0(e, w[IP], w[IDN], 0.5*(phi(b, i-1, j) + phi(b, i, j)) - phi(b, i, j));
         }
         for(size_t k = 0; k < NVAR; ++k) flux_face(b, (int)FaceDir::XM, jj, k) = flux[k] - (k == IM1 ? hyd : 0.0);
+        for(int k = (int)NVAR; k < nvar; ++k)
+          flux_face(b, (int)FaceDir::XM, jj, k) = fx(b, f, jj, k);
       }
       if(f == nx1){ //this block's cell is m1 (left of the face)
         Real hyd = 0.0;
@@ -97,6 +118,8 @@ void ComputeFluxes(Mesh& mesh, const View4D& U, Real gamma, const ReconOptions& 
           hyd = wb_p0(e, w[IP], w[IDN], 0.5*(phi(b, i-1, j) + phi(b, i, j)) - phi(b, i-1, j));
         }
         for(size_t k = 0; k < NVAR; ++k) flux_face(b, (int)FaceDir::XP, jj, k) = flux[k] - (k == IM1 ? hyd : 0.0);
+        for(int k = (int)NVAR; k < nvar; ++k)
+          flux_face(b, (int)FaceDir::XP, jj, k) = fx(b, f, jj, k);
       }
       
     }
@@ -142,6 +165,11 @@ void ComputeFluxes(Mesh& mesh, const View4D& U, Real gamma, const ReconOptions& 
         flux[IEN] = 0.0;
       }
       for(size_t k = 0; k < NVAR; ++k) fy(b, ii, f, k) = flux[k];
+      //passive flux
+      for(int k = (int)NVAR; k < nvar; ++k)
+        fy(b, ii, f, k) = passive_flux(flux[IDN], U(b, i, j - 2, k)/m2[IDN],
+                                       U(b, i, j - 1, k)/m1[IDN], U(b, i, j, k)/c0[IDN],
+                                       U(b, i, j + 1, k)/p1[IDN], block_dx2(b), opt.limiter, fo);
       //flux register (refluxing at refinement boundaries):
       //with well-balancing it stores the momentum
       //flux MINUS this block's own hydrostatic face pressure p0, 
@@ -155,6 +183,8 @@ void ComputeFluxes(Mesh& mesh, const View4D& U, Real gamma, const ReconOptions& 
           hyd = wb_p0(e, w[IP], w[IDN], 0.5*(phi(b, i, j-1) + phi(b, i, j)) - phi(b, i, j));
         }
         for(size_t k = 0; k < NVAR; ++k) flux_face(b, (int)FaceDir::YM, ii, k) = flux[k] - (k == IM2 ? hyd : 0.0);
+        for(int k = (int)NVAR; k < nvar; ++k)
+          flux_face(b, (int)FaceDir::YM, ii, k) = fy(b, ii, f, k);
       }
       if(f == nx2){ //this block's cell is m1 (left of the face)
         Real hyd = 0.0;
@@ -163,6 +193,8 @@ void ComputeFluxes(Mesh& mesh, const View4D& U, Real gamma, const ReconOptions& 
           hyd = wb_p0(e, w[IP], w[IDN], 0.5*(phi(b, i, j-1) + phi(b, i, j)) - phi(b, i, j-1));
         }
         for(size_t k = 0; k < NVAR; ++k) flux_face(b, (int)FaceDir::YP, ii, k) = flux[k] - (k == IM2 ? hyd : 0.0);
+        for(int k = (int)NVAR; k < nvar; ++k)
+          flux_face(b, (int)FaceDir::YP, ii, k) = fy(b, ii, f, k);
       }
     }
   );
@@ -182,12 +214,13 @@ void ApplyFluxDivergence(Mesh& mesh, const View4D& U_from, const View4D& U_to,
   View1D block_dx2 = mesh.get_block_dx2_view();
   const View4D fx = F.fx, fy = F.fy;
 
+  const int nvar = mesh.inputs().nvar;
   Kokkos::parallel_for("FluxDivergence",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, is, js}, {n_active, ie + 1, je + 1}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
       const Real dx = block_dx1(b), dy = block_dx2(b);
       const int fi = i - is, fj = j - js; //left / bottom face of this cell
-      for(size_t k = 0; k < NVAR; ++k){ //update state using face fluxes
+      for(int k = 0; k < nvar; ++k){ //update state using face fluxes
         U_to(b, i, j, k) = U_from(b, i, j, k) - (dt/dx)*(fx(b, fi + 1, fj, k) - fx(b, fi, fj, k))
                                               - (dt/dy)*(fy(b, fi, fj + 1, k) - fy(b, fi, fj, k));
       }
@@ -208,12 +241,13 @@ void CombineFluxDivergence(Mesh& mesh, const View4D& U_a, const View4D& U_b, con
   View1D block_dx2 = mesh.get_block_dx2_view();
   const View4D fx = F.fx, fy = F.fy;
 
+  const int nvar = mesh.inputs().nvar;
   Kokkos::parallel_for("CombineFluxDivergence",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, is, js}, {n_active, ie + 1, je + 1}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
       const Real dx = block_dx1(b), dy = block_dx2(b);
       const int fi = i - is, fj = j - js;
-      for(size_t k = 0; k < NVAR; ++k){
+      for(int k = 0; k < nvar; ++k){
         const Real ub = U_b(b, i, j, k) - (dt/dx)*(fx(b, fi + 1, fj, k) - fx(b, fi, fj, k))
                                         - (dt/dy)*(fy(b, fi, fj + 1, k) - fy(b, fi, fj, k));
         U_to(b, i, j, k) = ca*U_a(b, i, j, k) + cb*ub;

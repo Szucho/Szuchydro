@@ -23,6 +23,7 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
   if (n_active == 0) return;
 
   View4D data = mesh.get_data_view();
+  const int nvar = mesh.inputs().nvar;
   IntView2D n_level = mesh.get_neighbor_level_view();
 
   int nx1 = mesh.inputs().nx1_block;
@@ -46,18 +47,20 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
           int ghost_i = is - 1 - g;
           switch(bc_copy.left.type){
             case BCType::Open:
-              for(size_t k = 0; k < NVAR; ++k) data(b, ghost_i, j, k) = data(b, is, j, k);
+              for(int k = 0; k < nvar; ++k) data(b, ghost_i, j, k) = data(b, is, j, k);
               break;
             case BCType::Hydrostatic:
             case BCType::Closed:
-              for(size_t k = 0; k < NVAR; ++k) data(b, ghost_i, j, k) = data(b, is + g, j, k);
+              for(int k = 0; k < nvar; ++k) data(b, ghost_i, j, k) = data(b, is + g, j, k);
               data(b, ghost_i, j, IM1) *= -1.0;
               break;
             case BCType::Dirichlet:
-              for(size_t k = 0; k < NVAR; ++k) data(b, ghost_i, j, k) = bc_copy.left.Q_fixed[k];
+              for(int k = 0; k < nvar; ++k)
+                data(b, ghost_i, j, k) = (k < (int)NVAR) ? bc_copy.left.Q_fixed[k]
+                  : bc_copy.left.Q_fixed[IDN]*data(b, is, j, k)/data(b, is, j, IDN);
               break;
             case BCType::Outflow:{
-              for(size_t k = 0; k < NVAR; ++k) data(b, ghost_i, j, k) = data(b, is, j, k);
+              for(int k = 0; k < nvar; ++k) data(b, ghost_i, j, k) = data(b, is, j, k);
               Real mn = data(b, ghost_i, j, IM1);
               if(mn > 0.0){ //inflow -> remove normal momentum and its kinetic energy
                 data(b, ghost_i, j, IEN) -= 0.5*mn*mn/data(b, ghost_i, j, IDN);
@@ -77,18 +80,20 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
           int ghost_i = ie + 1 + g;
           switch(bc_copy.right.type){
             case BCType::Open:
-              for(size_t k = 0; k < NVAR; ++k) data(b, ghost_i, j, k) = data(b, ie, j, k);
+              for(int k = 0; k < nvar; ++k) data(b, ghost_i, j, k) = data(b, ie, j, k);
               break;
             case BCType::Hydrostatic:
             case BCType::Closed:
-              for(size_t k = 0; k < NVAR; ++k) data(b, ghost_i, j, k) = data(b, ie - g, j, k);
+              for(int k = 0; k < nvar; ++k) data(b, ghost_i, j, k) = data(b, ie - g, j, k);
               data(b, ghost_i, j, IM1) *= -1.0;
               break;
             case BCType::Dirichlet:
-              for(size_t k = 0; k < NVAR; ++k) data(b, ghost_i, j, k) = bc_copy.right.Q_fixed[k];
+              for(int k = 0; k < nvar; ++k)
+                data(b, ghost_i, j, k) = (k < (int)NVAR) ? bc_copy.right.Q_fixed[k]
+                  : bc_copy.right.Q_fixed[IDN]*data(b, ie, j, k)/data(b, ie, j, IDN);
               break;
             case BCType::Outflow:{
-              for(size_t k = 0; k < NVAR; ++k) data(b, ghost_i, j, k) = data(b, ie, j, k);
+              for(int k = 0; k < nvar; ++k) data(b, ghost_i, j, k) = data(b, ie, j, k);
               Real mn = data(b, ghost_i, j, IM1);
               if(mn < 0.0){ //inflow -> remove normal momentum and its kinetic energy
                 data(b, ghost_i, j, IEN) -= 0.5*mn*mn/data(b, ghost_i, j, IDN);
@@ -108,18 +113,20 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
           int ghost_j = js - 1 - g;
           switch(bc_copy.bottom.type){
             case BCType::Open:
-              for(size_t k = 0; k < NVAR; ++k) data(b, i, ghost_j, k) = data(b, i, js, k);
+              for(int k = 0; k < nvar; ++k) data(b, i, ghost_j, k) = data(b, i, js, k);
               break;
             case BCType::Hydrostatic:
             case BCType::Closed:
-              for(size_t k = 0; k < NVAR; ++k) data(b, i, ghost_j, k) = data(b, i, js + g, k);
+              for(int k = 0; k < nvar; ++k) data(b, i, ghost_j, k) = data(b, i, js + g, k);
               data(b, i, ghost_j, IM2) *= -1.0;
               break;
             case BCType::Dirichlet:
-              for(size_t k = 0; k < NVAR; ++k) data(b, i, ghost_j, k) = bc_copy.bottom.Q_fixed[k];
+              for(int k = 0; k < nvar; ++k)
+                data(b, i, ghost_j, k) = (k < (int)NVAR) ? bc_copy.bottom.Q_fixed[k]
+                  : bc_copy.bottom.Q_fixed[IDN]*data(b, i, js, k)/data(b, i, js, IDN);
               break;
             case BCType::Outflow:{
-              for(size_t k = 0; k < NVAR; ++k) data(b, i, ghost_j, k) = data(b, i, js, k);
+              for(int k = 0; k < nvar; ++k) data(b, i, ghost_j, k) = data(b, i, js, k);
               Real mn = data(b, i, ghost_j, IM2);
               if(mn > 0.0){ //inflow -> remove normal momentum and its kinetic energy
                 data(b, i, ghost_j, IEN) -= 0.5*mn*mn/data(b, i, ghost_j, IDN);
@@ -139,18 +146,20 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
           int ghost_j = je + 1 + g;
           switch(bc_copy.top.type){
             case BCType::Open:
-              for(size_t k = 0; k < NVAR; ++k) data(b, i, ghost_j, k) = data(b, i, je, k);
+              for(int k = 0; k < nvar; ++k) data(b, i, ghost_j, k) = data(b, i, je, k);
               break;
             case BCType::Hydrostatic:
             case BCType::Closed:
-              for(size_t k = 0; k < NVAR; ++k) data(b, i, ghost_j, k) = data(b, i, je - g, k);
+              for(int k = 0; k < nvar; ++k) data(b, i, ghost_j, k) = data(b, i, je - g, k);
               data(b, i, ghost_j, IM2) *= -1.0;
               break;
             case BCType::Dirichlet:
-              for(size_t k = 0; k < NVAR; ++k) data(b, i, ghost_j, k) = bc_copy.top.Q_fixed[k];
+              for(int k = 0; k < nvar; ++k)
+                data(b, i, ghost_j, k) = (k < (int)NVAR) ? bc_copy.top.Q_fixed[k]
+                  : bc_copy.top.Q_fixed[IDN]*data(b, i, je, k)/data(b, i, je, IDN);
               break;
             case BCType::Outflow:{
-              for(size_t k = 0; k < NVAR; ++k) data(b, i, ghost_j, k) = data(b, i, je, k);
+              for(int k = 0; k < nvar; ++k) data(b, i, ghost_j, k) = data(b, i, je, k);
               Real mn = data(b, i, ghost_j, IM2);
               if(mn < 0.0){ //inflow -> remove normal momentum and its kinetic energy
                 data(b, i, ghost_j, IEN) -= 0.5*mn*mn/data(b, i, ghost_j, IDN);

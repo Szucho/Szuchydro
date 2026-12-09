@@ -14,6 +14,9 @@
 using Real = double; //allows for precision switching
 
 static constexpr std::size_t NVAR = 4; // [rho, rho*u, rho*v, E]
+//evolved variables beyond the hydro ones (passive scalars rho*s, later the entropy) follow from index NVAR on
+//their number is set at run time (MeshInputs::nvar), at most NVAR_MAX in all
+static constexpr int NVAR_MAX = 6;
 
 //execution and memory space abstractions mapped to the default Kokkos backend
 using ExecutionSpace = Kokkos::DefaultExecutionSpace;

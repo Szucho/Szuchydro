@@ -187,6 +187,7 @@ int main(int argc, char* argv[]){
     inputs.nx2_block = par.nx2_block;
     inputs.nghost = par.nghost;
     inputs.max_blocks = par.max_blocks;
+    inputs.nvar = (int)NVAR + par.passive_scalars;
     inputs.refine_regions = par.refine_regions;
 
     GridBC bc;
@@ -224,6 +225,9 @@ int main(int argc, char* argv[]){
     setupOutputDir(par.outdir);
     writeMetadata(par.outdir, par);
     std::ofstream gridfile = openGridFile(par.outdir, mesh);
+    const bool extra_out = inputs.nvar > (int)NVAR;
+    std::ofstream extrafile;
+    if(extra_out) extrafile = openExtraFile(par.outdir);
 
     std::cout << "Active leaf blocks created: " << mesh.num_active_blocks() << "\n";
     //after the blocks exist the wall flags are per active block
@@ -234,6 +238,7 @@ int main(int argc, char* argv[]){
     //initial state + problem-specific extras for the time loop (src/pgen/)
     ProblemHooks hooks;
     problem.init(mesh, par, hooks);
+    InitPassiveScalars(mesh, par);
 
     if(sts && !diff.active() && hooks.linear_drag <= 0.0)
       throw std::runtime_error("Parameter error: diffusion_integrator rkl2 needs viscosity, conduction or a problem drag");
@@ -458,7 +463,7 @@ int main(int argc, char* argv[]){
           std::vector<std::unique_ptr<MeshBlock>> old_blocks;
           for(auto& b : mesh.blocks()) old_blocks.push_back(std::make_unique<MeshBlock>(*b));
           
-          View4D old_data("old_data", inputs.max_blocks, nx1_b + 2*ng, nx2_b + 2*ng, NVAR);
+          View4D old_data("old_data", inputs.max_blocks, nx1_b + 2*ng, nx2_b + 2*ng, inputs.nvar);
           Kokkos::deep_copy(old_data, mesh.get_data_view());
 
           //run Tree Refinement & Derefinement
@@ -538,6 +543,7 @@ int main(int argc, char* argv[]){
 
         if(t >= t_next_save){
           writeFrame(gridfile, mesh, t);
+          if(extra_out) writeExtraFrame(extrafile, mesh, t);
           gridfile.flush();
           t_next_save += t_save;
         }
@@ -593,6 +599,7 @@ int main(int argc, char* argv[]){
 
       if(history.active()) history.record(mesh, t, true); //final state hst sample
       writeFrame(gridfile, mesh, t);
+      if(extra_out) writeExtraFrame(extrafile, mesh, t);
       gridfile.flush();
       draw_progress(tf, true);
 
