@@ -14,9 +14,12 @@
 using Real = double; //allows for precision switching
 
 static constexpr std::size_t NVAR = 4; // [rho, rho*u, rho*v, E]
-//evolved variables beyond the hydro ones (passive scalars rho*s, later the entropy) follow from index NVAR on
-//their number is set at run time (MeshInputs::nvar), at most NVAR_MAX in all
-static constexpr int NVAR_MAX = 6;
+//evolved variables beyond the hydro ones follow from index NVAR on: the entropy rho*K at IDK with
+//dual_energy, then the passive scalars rho*s; their number is set at run time (MeshInputs::nvar),
+//at most NVAR_MAX in all
+static constexpr int NVAR_MAX = 7;
+static constexpr int IDK = 4; //rho*K = p/rho^(gamma-1), only with dual_energy
+ 
 
 //execution and memory space abstractions mapped to the default Kokkos backend
 using ExecutionSpace = Kokkos::DefaultExecutionSpace;
@@ -57,6 +60,7 @@ enum class BCType{Open, Closed, Periodic, Dirichlet, Outflow, Hydrostatic};
 struct BoundaryCondition{
   BCType type;
   Vec4 Q_fixed{}; //Dirichlet boundary condition value
+  Real rhoK_fixed; //its entropy p/rho^(gamma-1) {dual energy}
 };
 
 //container grouping boundary conditions for all four walls of a grid block

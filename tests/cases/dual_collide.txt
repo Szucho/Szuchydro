@@ -1,0 +1,29 @@
+# Cold gas (rho = 1, p = 1e-6, Mach ~ 850) streaming into a reflecting wall at x = 0: a strong shock
+# runs back into the stream (about 0.2 per unit time) and leaves gas at rest with the exact
+# Rankine-Hugoniot state behind it (rho ~ 6, e = u^2/2).
+nx1_block 32
+nx2_block 4
+Nt 1000000
+t0 0.0
+tf 2.0
+xmin 0.0
+xmax 1.0
+ymin 0.0
+ymax 0.015625
+Nx 256
+Ny 4
+gamma 1.4
+cfl 0.4
+use_amr 0
+bc_left Closed
+bc_right Open
+bc_bottom Periodic
+bc_top Periodic
+gas_profile uniform
+gas_rho0 1.0
+gas_p0 1e-6
+gas_u0 -1.0
+gas_v0 0.0
+dual_energy 1
+n_frames 4
+outdir dual_collide_out

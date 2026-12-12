@@ -24,6 +24,7 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
 
   View4D data = mesh.get_data_view();
   const int nvar = mesh.inputs().nvar;
+  const bool dual = mesh.inputs().dual_energy;
   IntView2D n_level = mesh.get_neighbor_level_view();
 
   int nx1 = mesh.inputs().nx1_block;
@@ -57,6 +58,7 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
             case BCType::Dirichlet:
               for(int k = 0; k < nvar; ++k)
                 data(b, ghost_i, j, k) = (k < (int)NVAR) ? bc_copy.left.Q_fixed[k]
+                  : (dual && k == IDK) ? bc_copy.left.rhoK_fixed
                   : bc_copy.left.Q_fixed[IDN]*data(b, is, j, k)/data(b, is, j, IDN);
               break;
             case BCType::Outflow:{
@@ -90,6 +92,7 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
             case BCType::Dirichlet:
               for(int k = 0; k < nvar; ++k)
                 data(b, ghost_i, j, k) = (k < (int)NVAR) ? bc_copy.right.Q_fixed[k]
+                  : (dual && k == IDK) ? bc_copy.right.rhoK_fixed
                   : bc_copy.right.Q_fixed[IDN]*data(b, ie, j, k)/data(b, ie, j, IDN);
               break;
             case BCType::Outflow:{
@@ -123,6 +126,7 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
             case BCType::Dirichlet:
               for(int k = 0; k < nvar; ++k)
                 data(b, i, ghost_j, k) = (k < (int)NVAR) ? bc_copy.bottom.Q_fixed[k]
+                  : (dual && k == IDK) ? bc_copy.bottom.rhoK_fixed
                   : bc_copy.bottom.Q_fixed[IDN]*data(b, i, js, k)/data(b, i, js, IDN);
               break;
             case BCType::Outflow:{
@@ -156,6 +160,7 @@ void ApplyPhysicalBoundaryConditions(Mesh& mesh, const GridBC& bc) {
             case BCType::Dirichlet:
               for(int k = 0; k < nvar; ++k)
                 data(b, i, ghost_j, k) = (k < (int)NVAR) ? bc_copy.top.Q_fixed[k]
+                  : (dual && k == IDK) ? bc_copy.top.rhoK_fixed
                   : bc_copy.top.Q_fixed[IDN]*data(b, i, je, k)/data(b, i, je, IDN);
               break;
             case BCType::Outflow:{

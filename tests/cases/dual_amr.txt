@@ -1,0 +1,36 @@
+# dual_cold_compress with AMR (density-gradient criterion, levels 0-2): rho = 1, u = -sin(2 pi x),
+# p = 1e-8 (Mach ~ 1e4), until t = 0.1 (caustic at 1/(2 pi) = 0.159, density peak 2.7).
+# K must stay exact through prolongation and restriction; sum rho K and sum E stay constant.
+nx1_block 8
+nx2_block 8
+Nt 100000
+t0 0.0
+tf 0.1
+xmin 0.0
+xmax 1.0
+ymin 0.0
+ymax 0.125
+Nx 64
+Ny 8
+gamma 1.4
+cfl 0.4
+use_amr 1
+amr_criterion density_gradient
+amr_max_level 2
+amr_interval 2
+amr_refine_tol 0.02
+amr_derefine_tol 0.005
+bc_left Periodic
+bc_right Periodic
+bc_bottom Periodic
+bc_top Periodic
+gas_profile advect
+gas_rho0 1.0
+gas_p0 1e-8
+gas_u0 0.0
+gas_v0 0.0
+adv_amp 0.0
+adv_u1 1.0
+dual_energy 1
+n_frames 6
+outdir dual_amr_out

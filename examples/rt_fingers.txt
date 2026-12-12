@@ -1,0 +1,49 @@
+# Rayleigh-Taylor instability: heavy fluid over light fluid in a stratified atmosphere in hydro equilibrium
+# (hot, light bottom; cool, heavy top). The perturbed interface grows into a rising and falling plume.
+# Render the movie with:
+#   python3 scripts/animate_lic.py rt_out --box --field rho --cmap managua_r -o rt.mp4
+#
+#   ./build/szuchydro examples/rt_fingers.txt
+
+# --- grid: 256 x 768 cells, blocks of 32 x 32 ---
+Nx 256
+Ny 768
+nx1_block 32
+nx2_block 32
+xmin 0.0
+xmax 0.5
+ymin 0.0
+ymax 1.5
+
+# --- time ---
+Nt 100000
+t0 0.0
+tf 20.0
+cfl 0.4
+n_frames 180       # snapshots written to grid.bin
+
+# --- mesh refinement ---
+use_amr 0          # 0 = static mesh
+
+# --- physics: atmosphere profile in external gravity ---
+gamma 1.4
+gas_profile atmosphere
+gas_rho0 1.0
+well_balanced 1
+atm_g 1.0
+atm_T0 2.0         # hot, light bottom
+atm_T1 1.0         # cool, heavy top
+atm_s_jump 0.75
+atm_width 0.01
+atm_pert 0.05
+atm_pert_x 0.25
+atm_pert_y 0.75
+atm_pert_sigma 0.03
+
+# --- boundaries: Periodic sides, Hydrostatic top and bottom ---
+bc_left Periodic
+bc_right Periodic
+bc_bottom Hydrostatic
+bc_top Hydrostatic
+
+outdir rt_out

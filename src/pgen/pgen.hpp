@@ -98,6 +98,8 @@ void ProblemPointmass(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //
 void ProblemCoolingTest(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //cooling_test.cpp
 void ProblemDiffusionTest(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //diffusion_test.cpp
 void ProblemKolmogorov(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //kolmogorov.cpp
+void ProblemStreams(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //streams.cpp
+void ProblemKhi(Mesh& mesh, const SimParams& par, ProblemHooks& hooks); //khi.cpp
 
 
 //list extra problems below this comment

@@ -1,0 +1,31 @@
+# Cold converging flow before the caustic (pressureless collapse): rho = 1, u = -sin(2 pi x),
+# p = 1e-8 (Mach ~ 1e4), until t = 0.1 (caustic at 1/(2 pi) = 0.159, density peak 2.7).
+# The flow is smooth and adiabatic: K stays at its initial value. T from E is truncation noise.
+nx1_block 16
+nx2_block 16
+Nt 100000
+t0 0.0
+tf 0.1
+xmin 0.0
+xmax 1.0
+ymin 0.0
+ymax 0.125
+Nx 128
+Ny 16
+gamma 1.4
+cfl 0.4
+use_amr 0
+bc_left Periodic
+bc_right Periodic
+bc_bottom Periodic
+bc_top Periodic
+gas_profile advect
+gas_rho0 1.0
+gas_p0 1e-8
+gas_u0 0.0
+gas_v0 0.0
+adv_amp 0.0
+adv_u1 1.0
+dual_energy 1
+n_frames 4
+outdir dual_cold_compress_out

@@ -97,19 +97,43 @@ SimParams readParams(const std::string& filename){ //reads in params.txt
   if(p.diffusion_integrator != "explicit" && p.diffusion_integrator != "rkl2")
     throw std::runtime_error("Parameter error: unknown diffusion_integrator '" + p.diffusion_integrator +
                              "' (explicit, rkl2)");
+  p.dual_energy = opti("dual_energy", 0);
+  if(p.dual_energy != 0 && p.dual_energy != 1)
+    throw std::runtime_error("Parameter error: dual_energy must be 0 or 1");
+  if(p.dual_energy){ //read only with dual energy
+    p.dual_eta1 = optd("dual_eta1", 1e-3);
+    p.dual_eta2 = optd("dual_eta2", 0.1);
+    p.dual_shock = optd("dual_shock", 0.5);
+    if(p.dual_eta1 < 0.0 || p.dual_eta1 >= 1.0)
+      throw std::runtime_error("Parameter error: dual_eta1 must be in [0, 1)");
+    if(p.dual_eta2 <= 0.0 || p.dual_eta2 > 1.0)
+      throw std::runtime_error("Parameter error: dual_eta2 must be in (0, 1]");
+    if(p.dual_shock < 0.0) throw std::runtime_error("Parameter error: dual_shock must be >= 0");
+    p.dual_select = has("dual_select") ? get("dual_select") : "entropy";
+    if(p.dual_select != "entropy" && p.dual_select != "energy")
+      throw std::runtime_error("Parameter error: unknown dual_select '" + p.dual_select
+                               + "' (entropy, energy)");
+    if(p.viscosity_nu > 0.0 || p.viscosity_bulk > 0.0 || p.conduction_chi > 0.0 || p.conduction_kappa > 0.0
+       || p.diffusion_integrator == "rkl2")
+      throw std::runtime_error("Parameter error: dual_energy cannot be combined with viscosity, conduction "
+                               "or rkl2 yet");
+  }
+  const int n_free = NVAR_MAX - (int)NVAR - p.dual_energy;
   p.passive_scalars = opti("passive_scalars", 0);
-  if(p.passive_scalars < 0 || p.passive_scalars > NVAR_MAX - (int)NVAR)
+  if(p.passive_scalars < 0 || p.passive_scalars > n_free)
     throw std::runtime_error("Parameter error: passive_scalars must be between 0 and "
-                             + std::to_string(NVAR_MAX - (int)NVAR));
+                             + std::to_string(n_free) + (p.dual_energy ? " with dual_energy" : ""));
   if(p.passive_scalars > 0){ //read only with scalars
     p.scalar_profile = has("scalar_profile") ? get("scalar_profile") : "zero";
     const std::string sp = p.scalar_profile;
     if(sp != "zero" && sp != "one" && sp != "sine_x" && sp != "sine_y" && sp != "step_x"
-       && sp != "gauss")
+       && sp != "gauss" && sp != "slab_y")
       throw std::runtime_error("Parameter error: unknown scalar_profile '" + sp
-                               + "' (zero, one, sine_x, sine_y, step_x, gauss)");
+                               + "' (zero, one, sine_x, sine_y, step_x, gauss, slab_y)");
     p.scalar_x0 = optd("scalar_x0", 0.5);
     p.scalar_width = optd("scalar_width", 0.1);
+    if(sp == "slab_y" && p.scalar_width <= 0.0)
+      throw std::runtime_error("Parameter error: scalar_width must be > 0 for slab_y");
   }
   if(p.diffusion_integrator == "rkl2"){ //read only with rkl2
     p.sts_max_stages = opti("sts_max_stages", 50);
@@ -157,7 +181,11 @@ SimParams readParams(const std::string& filename){ //reads in params.txt
     else throw std::runtime_error("Parameter error: unknown wb_equilibrium '" + eqn +
                                   "' (linear, isothermal, polytropic)");
   }
-  const std::string rec = has("reconstruct") ? get("reconstruct") : "conserved";
+  //dual energy: conserved reconstruction gives negative face pressures where E_th << E
+  const std::string rec = has("reconstruct") ? get("reconstruct")
+                                             : (p.dual_energy ? "primitive" : "conserved");
+  if(p.dual_energy && rec == "conserved")
+    throw std::runtime_error("Parameter error: dual_energy needs reconstruct primitive");
   if     (rec == "conserved") p.recon.primitive = false;
   else if(rec == "primitive") p.recon.primitive = true;
   else throw std::runtime_error("Parameter error: unknown reconstruct '" + rec + "' (conserved, primitive)");
@@ -331,7 +359,9 @@ void writeFrame(std::ofstream& f, Mesh& mesh, Real t){
 //conserved ghost-cell values (other walls keep Q_fixed = 0, which is never used)
 void setDirichletStates(GridBC& bc, const SimParams& par){
   auto set = [&](BoundaryCondition& w, const SimParams::WallState& s){
-    if(w.type == BCType::Dirichlet) w.Q_fixed = prim_to_cons(Vec4{s.rho, s.u, s.v, s.p}, par.gamma);
+    if(w.type != BCType::Dirichlet) return;
+    w.Q_fixed = prim_to_cons(Vec4{s.rho, s.u, s.v, s.p}, par.gamma);
+    w.rhoK_fixed = s.p*std::pow(s.rho, 1.0 - par.gamma);
   };
   set(bc.left,   par.dir_left);
   set(bc.right,  par.dir_right);

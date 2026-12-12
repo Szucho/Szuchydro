@@ -6,6 +6,10 @@
 //with uniform pressure gas_p0 and velocity (gas_u0, gas_v0), in a fully periodic box. The exact
 //solution is the initial profile shifted by the velocity times t. Cells get exact CELL AVERAGES of
 //the sine (closed form), so a measured error is purely the scheme's.
+
+//adv_u1 adds a converging velocity u = gas_u0 - adv_u1 sin(2 pi kx x/Lx) (cell-centre values, the
+//pressure stays exactly gas_p0): cold, it is the pressureless (Zel'dovich) collapse, smooth until
+//t = Lx/(2 pi kx adv_u1)
 void ProblemAdvect(Mesh& mesh, const SimParams& par, ProblemHooks& /*hooks*/){
   for(const std::string* bc : {&par.bc_left, &par.bc_right, &par.bc_bottom, &par.bc_top})
     if(*bc != "Periodic")
@@ -16,6 +20,7 @@ void ProblemAdvect(Mesh& mesh, const SimParams& par, ProblemHooks& /*hooks*/){
   const Real u0 = s.get_real("gas_u0"), v0 = s.get_real("gas_v0");
   const Real amp = s.get_real("adv_amp", 0.1);
   const int kx = s.get_int("adv_kx", 1), ky = s.get_int("adv_ky", 0);
+  const Real u1 = s.get_real("adv_u1", 0.0);
   const Real ax = 2.0*M_PI*kx/(par.xmax - par.xmin), ay = 2.0*M_PI*ky/(par.ymax - par.ymin);
   const Real x0 = par.xmin, y0 = par.ymin;
   View4D data = mesh.get_data_view();
@@ -33,10 +38,11 @@ void ProblemAdvect(Mesh& mesh, const SimParams& par, ProblemHooks& /*hooks*/){
         const Real x = x1min + (i - is + 0.5)*dx - x0, y = x2min + (j - js + 0.5)*dy - y0;
         const Real rho = rho0*(1.0 + amp*fx*fy*Kokkos::sin(ax*x + ay*y));
         data(b_slot, i, j, IDN) = rho;
-        data(b_slot, i, j, IM1) = rho*u0;
+        const Real u = u0 - u1*Kokkos::sin(ax*x); //u = u0 - adv_u1 sin(2pi kx x/Lx) needed for test
+        data(b_slot, i, j, IM1) = rho*u;
         data(b_slot, i, j, IM2) = rho*v0;
         //E = p/(gamma-1) + 1/2 rho |v|^2 is linear in rho, so this is its exact cell average too
-        data(b_slot, i, j, IEN) = p0/(gamma - 1.0) + 0.5*rho*(u0*u0 + v0*v0);
+        data(b_slot, i, j, IEN) = p0/(gamma - 1.0) + 0.5*rho*(u*u + v0*v0);
       }
     );
   }

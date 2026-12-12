@@ -29,9 +29,13 @@
 #include "solver/diffusion.hpp"
 #include "solver/sts.hpp"
 #include "solver/cooling.hpp"
+#include "solver/dual_energy.hpp"
 
 //CFL time step calculation (GPU/CPU parallel reduction)
-Real compute_cfl_dt(Mesh& mesh, Real gamma, Real cfl_max){
+//DUAL: dual energy, the pressure of the
+//flux kernels (a compile-time switch, like ComputeFluxes)
+template<bool DUAL>
+Real compute_cfl_dt_impl(Mesh& mesh, Real gamma, Real cfl_max, const DualEnergy& de){
   int n_active = mesh.num_active_blocks();
   if(n_active == 0) return 1.0;
 
@@ -46,6 +50,10 @@ Real compute_cfl_dt(Mesh& mesh, Real gamma, Real cfl_max){
   View1D block_dx2 = mesh.get_block_dx2_view();
 
   Real max_wave_speed = 0.0;
+  //these are for the dual energy, they tell us when to use entropy instead of the conserved E
+  const Real eta1 = de.eta1;
+  const int ni = nx1 + 2*nghost, nj = nx2 + 2*nghost;
+  const bool sel_e = de.select_energy;
 
   Kokkos::parallel_reduce(
     "ComputeCFL",
@@ -63,6 +71,7 @@ Real compute_cfl_dt(Mesh& mesh, Real gamma, Real cfl_max){
       Real u = q_cell[IM1]/rho;
       Real v = q_cell[IM2]/rho;
       Real p = (gamma - 1.0)*(q_cell[IEN] - rho*0.5*(u*u + v*v));
+      p = dual_cfl_pressure<DUAL>(p, data, b, i, j, ni, nj, gamma, eta1, sel_e); //calculate pressure from entropy
       Real cs = Kokkos::sqrt(gamma*p/rho);
 
       Real speed = (Kokkos::abs(u) + cs)/dx1 + (Kokkos::abs(v) + cs)/dx2;
@@ -72,6 +81,12 @@ Real compute_cfl_dt(Mesh& mesh, Real gamma, Real cfl_max){
   );
 
   return cfl_max/max_wave_speed;
+}
+
+//wrapper for when to use the dual energy
+Real compute_cfl_dt(Mesh& mesh, Real gamma, Real cfl_max, const DualEnergy& de = DualEnergy()){
+  if(de.on && de.eta1 > 0.0) return compute_cfl_dt_impl<true>(mesh, gamma, cfl_max, de);
+  return compute_cfl_dt_impl<false>(mesh, gamma, cfl_max, de);
 }
 
 //for conservation check: volume integral of conserved variable k (0 = mass, 3 = energy)
@@ -187,7 +202,8 @@ int main(int argc, char* argv[]){
     inputs.nx2_block = par.nx2_block;
     inputs.nghost = par.nghost;
     inputs.max_blocks = par.max_blocks;
-    inputs.nvar = (int)NVAR + par.passive_scalars;
+    inputs.nvar = (int)NVAR + par.dual_energy + par.passive_scalars; //now include dual energy too if needed besides pas. scalars
+    inputs.dual_energy = par.dual_energy == 1;
     inputs.refine_regions = par.refine_regions;
 
     GridBC bc;
@@ -239,6 +255,17 @@ int main(int argc, char* argv[]){
     ProblemHooks hooks;
     problem.init(mesh, par, hooks);
     InitPassiveScalars(mesh, par);
+    InitDualEnergy(mesh, par.gamma); //fill mesh with dual energy vals
+    DualEnergy dual;
+    dual.on = par.dual_energy == 1; //switch
+    dual.eta1 = par.dual_eta1;      //shock detectors and all that
+    dual.eta2 = par.dual_eta2;
+    dual.shock = par.dual_shock;
+    dual.select_energy = par.dual_select == "energy";
+    integrator.set_dual_energy(dual);
+    if(dual.on && (hooks.cooling.active() || hooks.source_terms || hooks.linear_drag > 0.0))
+      throw std::runtime_error("Parameter error: dual_energy cannot be combined with cooling, a drag or "
+                               "operator-split problem sources yet");
 
     if(sts && !diff.active() && hooks.linear_drag <= 0.0)
       throw std::runtime_error("Parameter error: diffusion_integrator rkl2 needs viscosity, conduction or a problem drag");
@@ -397,7 +424,7 @@ int main(int argc, char* argv[]){
     Real dt = (tf - t0)/Nt;
 
     //CFL check
-    Real cfl = compute_cfl_dt(mesh, par.gamma, par.cfl);
+    Real cfl = compute_cfl_dt(mesh, par.gamma, par.cfl, dual);
     if (dt > cfl) {
       std::cout << "Warning: Initial dt=" << dt << " exceeds CFL limit=" << cfl << "\n";
       std::cout << "Forcing dt to safe CFL limit for step 1...\n";
@@ -512,7 +539,7 @@ int main(int argc, char* argv[]){
         if(history.active()) history.record(mesh, t, n%history.interval() == 0);
 
         //CFL every step (also right after regridding!!! OTHERWISE UNSTABLE, DO NOT REMOVE)
-        Real dt_cfl = compute_cfl_dt(mesh, par.gamma, par.cfl);
+        Real dt_cfl = compute_cfl_dt(mesh, par.gamma, par.cfl, dual);
         if(!std::isfinite(dt_cfl) || dt_cfl <= 0.0) //a blown-up state would otherwise loop forever
           throw std::runtime_error("invalid time step dt = " + std::to_string(dt_cfl) +
                                   " at t = " + std::to_string(t) +
@@ -586,6 +613,11 @@ int main(int argc, char* argv[]){
         if(hooks.source_terms) hooks.source_terms(mesh, dt);
         exchange_ghosts();
         apply_bcs();
+        if(dual.on){ //reset K from E where E is reliable (needs the neighbours, then fresh ghosts)
+          DualEnergySync(mesh, par.gamma, dual);
+          exchange_ghosts();
+          apply_bcs();
+        }
 
         //flux_view still holds this step's face fluxes (reflux and ghost exchange don't touch it)
         cumulative_mass_loss   += compute_boundary_outflow(mesh, 0) * dt;

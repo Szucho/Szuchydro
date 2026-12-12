@@ -1,0 +1,44 @@
+# Kelvin-Helmholtz instability (McNally et al. 2012) in the periodic unit box, with a dye tracer
+# (passive scalar, scalar_profile slab_y) marking the shear layers. Runtime: several minutes on one core.
+# Render the movie with:
+#   python3 scripts/animate_lic.py khi_out --box --field dye --cmap managua_r --fps 30 -o khi_dye.mp4
+#
+#   ./build/szuchydro examples/khi_dye.txt
+
+# --- grid: 512 x 512 cells, blocks of 32 x 32 ---
+Nx 512
+Ny 512
+nx1_block 32
+nx2_block 32
+xmin 0.0
+xmax 1.0
+ymin 0.0
+ymax 1.0
+
+# --- time ---
+Nt 1000            # only sets the first time step guess, the CFL condition takes over
+t0 0.0
+tf 20.0
+cfl 0.4
+n_frames 240       # snapshots written to grid.bin
+
+# --- mesh refinement ---
+use_amr 0          # 0 = static mesh
+
+# --- physics: khi_* keys take the McNally et al. defaults ---
+gamma 1.6666666666666667
+gas_profile khi
+gas_p0 2.5
+
+# --- passive dye: slab_y, a band of width scalar_width around the middle shear layers ---
+passive_scalars 1
+scalar_profile slab_y
+scalar_width 0.25
+
+# --- boundaries: all Periodic ---
+bc_left Periodic
+bc_right Periodic
+bc_top Periodic
+bc_bottom Periodic
+
+outdir khi_out

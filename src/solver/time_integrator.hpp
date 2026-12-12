@@ -43,9 +43,12 @@ class TimeIntegrator{
     bool well_balanced_ = false; //flag for well-balanced method
     WBEquilibrium eq_;           //equilibrium family of the well-balanced scheme
     WallFlags walls_;            //Hydrostatic walls: reflecting-wall flux in ComputeFluxes
-    DiffusionCoeffs diff_;       //viscosity and conduction (M3-T.1)
+    DiffusionCoeffs diff_;       //viscosity and conduction
     WallFlags diff_walls_;       //reflecting walls: no diffusive flux crosses them
     View4D flux_reg_saved_;      //rk2: block-edge fluxes of stage 1 
+    DualEnergy dual_;            //dual energy: pressure from K in cold cells
+    View3D Eu_;                  //its energy used by the flux kernels, per stage
+    View3D energy_used(Mesh& mesh, const View4D& U, Real gamma);
   
   public:
     //"Parameter error" for unkown name 
@@ -65,6 +68,7 @@ class TimeIntegrator{
     //well balanced selects the hydrostatic reconstruction
     void set_diffusion(const DiffusionCoeffs& d, const WallFlags& walls){ diff_ = d; diff_walls_ = walls; }
     void set_walls(const WallFlags& walls){ walls_ = walls; } //after setup and after every regrid
+    void set_dual_energy(const DualEnergy& de){ dual_ = de; }
     void set_potential(const View3D& phi, bool well_balanced, const WBEquilibrium& eq = WBEquilibrium()){
       phi_ = phi; well_balanced_ = well_balanced; eq_ = eq;
     }

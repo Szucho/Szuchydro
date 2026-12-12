@@ -569,6 +569,7 @@ void Mesh::TransferSolution(const std::vector<std::unique_ptr<MeshBlock>>& old_b
                             const View4D& old_data){
   View4D new_data = data_view_;
   const int nvar = in_.nvar;
+  const bool dual = in_.dual_energy;
   int nghost = in_.nghost;
   int nx1 = in_.nx1_block;
   int nx2 = in_.nx2_block;
@@ -637,6 +638,41 @@ void Mesh::TransferSolution(const std::vector<std::unique_ptr<MeshBlock>>& old_b
             Real slope_j = minmod(q_center - old_data(old_parent_slot, coarse_i, coarse_j - 1, k),
                                   old_data(old_parent_slot, coarse_i, coarse_j + 1, k) - q_center);
             new_data(new_slot, i, j, k) = q_center + sub_offset_i*slope_i + sub_offset_j*slope_j;
+          }
+          //dual energy: E = E_kin + E_th with E_th prolonged and the kinetic energy of the children's
+          //own density and momentum: c = E_kin(parent) - mean E_kin(children) <= 0 keeps the sum exact
+          //Independent slopes of E and momentum would turn their mismatch into heating,
+          //which near u = 0 of a cold flow is far above the thermal energy and wrongly resets K
+          if(dual){
+            const int ps = old_parent_slot;
+            auto slopes = [&](int ci, int cj, int k, Real& si, Real& sj){
+              const Real q = old_data(ps, ci, cj, k);
+              si = minmod(q - old_data(ps, ci - 1, cj, k), old_data(ps, ci + 1, cj, k) - q);
+              sj = minmod(q - old_data(ps, ci, cj - 1, k), old_data(ps, ci, cj + 1, k) - q);
+            };
+            auto eth = [&](int ci, int cj){
+              const Real r = old_data(ps, ci, cj, IDN), mx = old_data(ps, ci, cj, IM1);
+              const Real my = old_data(ps, ci, cj, IM2);
+              return old_data(ps, ci, cj, IEN) - 0.5*(mx*mx + my*my)/r;
+            };
+            Real sr_i, sr_j, sx_i, sx_j, sy_i, sy_j;
+            slopes(coarse_i, coarse_j, IDN, sr_i, sr_j);
+            slopes(coarse_i, coarse_j, IM1, sx_i, sx_j);
+            slopes(coarse_i, coarse_j, IM2, sy_i, sy_j);
+            auto ekin = [&](Real oi, Real oj){
+              const Real r = old_data(ps, coarse_i, coarse_j, IDN) + oi*sr_i + oj*sr_j;
+              const Real mx = old_data(ps, coarse_i, coarse_j, IM1) + oi*sx_i + oj*sx_j;
+              const Real my = old_data(ps, coarse_i, coarse_j, IM2) + oi*sy_i + oj*sy_j;
+              return 0.5*(mx*mx + my*my)/r;
+            };
+            const Real e0 = eth(coarse_i, coarse_j);
+            const Real se_i = minmod(e0 - eth(coarse_i - 1, coarse_j), eth(coarse_i + 1, coarse_j) - e0);
+            const Real se_j = minmod(e0 - eth(coarse_i, coarse_j - 1), eth(coarse_i, coarse_j + 1) - e0);
+            const Real mean = 0.25*(ekin(-0.25, -0.25) + ekin(0.25, -0.25)
+                                  + ekin(-0.25, 0.25) + ekin(0.25, 0.25));
+            new_data(new_slot, i, j, IEN) = ekin(sub_offset_i, sub_offset_j)
+                                          + e0 + sub_offset_i*se_i + sub_offset_j*se_j
+                                          + (old_data(ps, coarse_i, coarse_j, IEN) - e0 - mean);
           }
         }
       );

@@ -2,6 +2,7 @@
 
 #include "core/hydro_config.hpp"
 #include "mesh/mesh.hpp"
+#include "solver/dual_energy.hpp"
 #include "hydro/reconstruction.hpp"
 
 //per active block and face (XM, XP, YM, YP): 1 if the face is a Hydrostatic physical wall
@@ -42,7 +43,8 @@ void ComputeFluxes(Mesh& mesh, const View4D& U, Real gamma, const ReconOptions& 
                    const FaceFluxes& F, const View3D& phi = View3D(),
                    bool well_balanced = false, bool first_order = false,
                    const WBEquilibrium& eq = WBEquilibrium(),
-                   const WallFlags& walls = WallFlags()); //Hydrostatic walls: reflecting-wall flux
+                   const WallFlags& walls = WallFlags(), //Hydrostatic walls: reflecting-wall flux
+                   const View3D& Eu = View3D()); //dual energy: the energy to use (DualEnergySelect)
 
 void ApplyFluxDivergence(Mesh& mesh, const View4D& U_from, const View4D& U_to,
                          const FaceFluxes& F, Real dt);

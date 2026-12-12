@@ -1,5 +1,7 @@
 #include <stdexcept>
 #include "solver/reference.hpp"
+#include "Kokkos_Complex.hpp"
+#include "Kokkos_MathematicalFunctions.hpp"
 
 void ReferenceEquilibrium::capture(Mesh& mesh, Real gamma){
   const int ng = mesh.inputs().nghost;
@@ -54,16 +56,20 @@ void ReferenceEquilibrium::to_deviation(Mesh& mesh, Real gamma) const{
   View4D U = mesh.get_data_view();
   const View3D rho = rho_, p = p_;
   const int nvar = mesh.inputs().nvar;
+  const bool dual = mesh.inputs().dual_energy;
+  const int np = (int)NVAR + (dual ? 1 : 0); //first passive scalar
   Kokkos::parallel_for("ToDeviation",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {n_active, ni, nj}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
       //passive variables travel as specific values s = q/rho:
       //ghost cells interpolated across levels then match the ghost density from reference + deviation (q = c rho stays so)
+      //the entropy rho*K is a function of the equilibrium (p/rho^gamma{-1}) and travels as a deviation like E
       const Real rho_full = U(b, i, j, IDN);
       if(rho_full != 0.0)
-        for(int k = (int)NVAR; k < nvar; ++k) U(b, i, j, k) /= rho_full;
+        for(int k = np; k < nvar; ++k) U(b, i, j, k) /= rho_full;
       U(b, i, j, IDN) -= rho(b, i, j);
       U(b, i, j, IEN) -= p(b, i, j)/(gamma - 1.0);  //the reference is at rest: no momentum, no kinetic energy
+      if(dual) U(b, i, j, IDK) -= p(b, i, j)*Kokkos::pow(rho(b, i, j), 1.0-gamma);
     });
 }
 
@@ -75,12 +81,15 @@ void ReferenceEquilibrium::from_deviation(Mesh& mesh, Real gamma) const{
   View4D U = mesh.get_data_view();
   const View3D rho = rho_, p = p_;
   const int nvar = mesh.inputs().nvar;
+  const bool dual = mesh.inputs().dual_energy;
+  const int np = (int)NVAR + (dual ? 1 : 0); //first passive scalar
   Kokkos::parallel_for("FromDeviation",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {n_active, ni, nj}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
       U(b, i, j, IDN) += rho(b, i, j);
       U(b, i, j, IEN) += p(b, i, j)/(gamma - 1.0);
-      for(int k = (int)NVAR; k < nvar; ++k) U(b, i, j, k) *= U(b, i, j, IDN);
+      if(dual) U(b, i, j, IDK) += p(b, i, j)*Kokkos::pow(rho(b, i, j), 1.0 - gamma);
+      for(int k = np; k < nvar; ++k) U(b, i, j, k) *= U(b, i, j, IDN);
     });
 }
 
@@ -250,6 +259,7 @@ namespace {
   Real ref_cons(const View3D& rho, const View3D& p, int b, int i, int j, int k, Real gm1){
     if(k == IDN) return rho(b, i, j);
     if(k == IEN) return p(b, i, j)/gm1;
+    if(k == IDK) return p(b, i, j)*Kokkos::pow(rho(b, i, j), -gm1); //dual energy = rho*K
     return 0.0;
   }
 }
@@ -286,6 +296,7 @@ void ReferenceEquilibrium::prolong_on_reference(Mesh& mesh, Real gamma, const Vi
   const View3D rho = rho_, p = p_, rho_o = rho_old_, p_o = p_old_;
   const Real gm1 = gamma - 1.0;
   const int nvar = mesh.inputs().nvar;
+  const int np = (int)NVAR + (mesh.inputs().dual_energy ? 1 : 0); //first passive scalar
   Kokkos::parallel_for("ProlongOnReference",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, ng, ng}, {n_active, ng + nx1, ng + nx2}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
@@ -295,7 +306,7 @@ void ReferenceEquilibrium::prolong_on_reference(Mesh& mesh, Real gamma, const Vi
       const int ci = ng + plan(b, 1)*(nx1/2) + li/2, cj = ng + plan(b, 2)*(nx2/2) + lj/2;
       const int i0 = ng + 2*(li/2), j0 = ng + 2*(lj/2);
       const Real oi = (li%2 == 0) ? -0.25 : 0.25, oj = (lj%2 == 0) ? -0.25 : 0.25;
-      for(int k = 0; k < (int)NVAR; ++k){
+      for(int k = 0; k < np; ++k){ //hydro vars and entropy
         const Real dc = old_data(s, ci, cj, k) - ref_cons(rho_o, p_o, s, ci, cj, k, gm1);
         const Real dl = old_data(s, ci - 1, cj, k) - ref_cons(rho_o, p_o, s, ci - 1, cj, k, gm1);
         const Real dr = old_data(s, ci + 1, cj, k) - ref_cons(rho_o, p_o, s, ci + 1, cj, k, gm1);
@@ -308,7 +319,7 @@ void ReferenceEquilibrium::prolong_on_reference(Mesh& mesh, Real gamma, const Vi
       }
       //passive variables: the parent's specific value times the child's density 
       //(conservative: the children's densities average to the parent's, q = c rho stays exactly so)
-      for(int k = (int)NVAR; k < nvar; ++k)
+      for(int k = np; k < nvar; ++k)
         U(b, i, j, k) = U(b, i, j, IDN)*old_data(s, ci, cj, k)/old_data(s, ci, cj, IDN);
     });
 }

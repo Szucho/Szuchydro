@@ -8,6 +8,15 @@ TimeIntegrator::TimeIntegrator(const std::string& name, const MeshInputs& in) : 
   if(name_ != "euler" && name_ != "vl2" && name_ != "rk2")
     throw std::runtime_error("Parameter error: unknown integrator '" + name_ + "' (euler, vl2, rk2)");
   F_ = AllocateFaceFluxes(in);
+  if(in.dual_energy)
+    Eu_ = View3D("dual_energy_used", in.max_blocks, in.nx1_block + 2*in.nghost, in.nx2_block + 2*in.nghost);
+}
+
+//dual energy: the energy the flux kernels use for the stage state U (empty view = E itself)
+View3D TimeIntegrator::energy_used(Mesh& mesh, const View4D& U, Real gamma){
+  if(!dual_.on || dual_.eta1 <= 0.0) return View3D();
+  DualEnergySelect(mesh, U, gamma, dual_, Eu_);
+  return Eu_;
 }
 
 //integrator step function
@@ -32,7 +41,7 @@ void TimeIntegrator::step(Mesh& mesh, Real dt, Real gamma, const ReconOptions& r
     //forward Euler: one stage
     View4D U    = mesh.get_data_view();
     View4D Unew = mesh.get_data_next_view();
-    ComputeFluxes(mesh, U, gamma, recon, F_, phi_, well_balanced_, false, eq_, walls_);
+    ComputeFluxes(mesh, U, gamma, recon, F_, phi_, well_balanced_, false, eq_, walls_, energy_used(mesh, U, gamma));
     if(diff_.active()) AddDiffusiveFluxes(mesh, U, gamma, diff_, F_, diff_walls_);
     ApplyFluxDivergence(mesh, U, Unew, F_, dt);
     add_sources(U, Unew, dt);
@@ -44,7 +53,8 @@ void TimeIntegrator::step(Mesh& mesh, Real dt, Real gamma, const ReconOptions& r
     //predictor: U* = U^n + dt/2 L1(U^n), first-order face states, into the second array
     {
       View4D Un = mesh.get_data_view(), Us = mesh.get_data_next_view();
-      ComputeFluxes(mesh, Un, gamma, recon, F_, phi_, well_balanced_, /*first_order=*/true, eq_, walls_);
+      ComputeFluxes(mesh, Un, gamma, recon, F_, phi_, well_balanced_, /*first_order=*/true, eq_, walls_,
+                    energy_used(mesh, Un, gamma));
       if(diff_.active()) AddDiffusiveFluxes(mesh, Un, gamma, diff_, F_, diff_walls_);
       ApplyFluxDivergence(mesh, Un, Us, F_, 0.5*dt);
       add_sources(Un, Us, 0.5*dt);
@@ -55,7 +65,7 @@ void TimeIntegrator::step(Mesh& mesh, Real dt, Real gamma, const ReconOptions& r
     {
       View4D Us = mesh.get_data_view(), Un = mesh.get_data_next_view();
       ComputeFluxes(mesh, Us, gamma, recon, F_, phi_,
-                    well_balanced_, false, eq_, walls_); //also fills the flux register
+                    well_balanced_, false, eq_, walls_, energy_used(mesh, Us, gamma)); //also fills the flux register
       if(diff_.active()) AddDiffusiveFluxes(mesh, Us, gamma, diff_, F_, diff_walls_);
       ApplyFluxDivergence(mesh, Un, Un, F_, dt);
       add_sources(Us, Un, dt);
@@ -72,7 +82,7 @@ void TimeIntegrator::step(Mesh& mesh, Real dt, Real gamma, const ReconOptions& r
   //stage 1: U1 = U^n + dt L(U^n)
   {
     View4D Un = mesh.get_data_view(), U1 = mesh.get_data_next_view();
-    ComputeFluxes(mesh, Un, gamma, recon, F_, phi_, well_balanced_, false, eq_, walls_);
+    ComputeFluxes(mesh, Un, gamma, recon, F_, phi_, well_balanced_, false, eq_, walls_, energy_used(mesh, Un, gamma));
     if(diff_.active()) AddDiffusiveFluxes(mesh, Un, gamma, diff_, F_, diff_walls_);
     ApplyFluxDivergence(mesh, Un, U1, F_, dt);
     add_sources(Un, U1, dt);
@@ -83,13 +93,13 @@ void TimeIntegrator::step(Mesh& mesh, Real dt, Real gamma, const ReconOptions& r
   //stage 2: U^{n+1} = 1/2 U^n + 1/2 (U1 + dt L(U1)), written over U^n
   {
     View4D U1 = mesh.get_data_view(), Un = mesh.get_data_next_view();
-    ComputeFluxes(mesh, U1, gamma, recon, F_, phi_, well_balanced_, false, eq_, walls_);
+    ComputeFluxes(mesh, U1, gamma, recon, F_, phi_, well_balanced_, false, eq_, walls_, energy_used(mesh, U1, gamma));
     if(diff_.active()) AddDiffusiveFluxes(mesh, U1, gamma, diff_, F_, diff_walls_);
     CombineFluxDivergence(mesh, Un, U1, Un, F_, dt, 0.5, 0.5);
     add_sources(U1, Un, 0.5*dt);
   }
-  //U^{n+1} = U^n + dt/2 (L(U^n) + L(U1)): the effective flux is the stage average, and the
-  //refluxing (ApplyReflux with dt) must see exactly that
+  //U^{n+1} = U^n + dt/2 (L(U^n) + L(U1)): the effective flux is the stage average,
+  //and the refluxing (ApplyReflux with dt) must see exactly that
   {
     const View4D saved = flux_reg_saved_;
     Kokkos::parallel_for("Rk2AverageFluxRegister",

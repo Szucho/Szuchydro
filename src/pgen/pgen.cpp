@@ -7,6 +7,7 @@
 static const ProblemEntry problems[] = {
   {"uniform", ProblemUniform, "uniform state gas_rho0, gas_p0, gas_u0, gas_v0"},
   {"Sod_x",   ProblemSodX,    "Sod shock tube along x (left: gas_rho0, gas_p0; right: 1/8, 1/10 of them)"},
+  {"streams", ProblemStreams, "two streams colliding along x at gas_u0 +- streams_du (streams_* keys)"},
   {"sedov",   ProblemSedov,   "Sedov-Taylor blast: energy sedov_E inside radius sedov_r"},
   {"disk_Rz", ProblemDiskRz,  "stirred protoplanetary disk with winds in the R-z plane"},
   {"turb",    ProblemTurb,    "driven turbulence in a periodic box (few-mode OU forcing, turb_* keys)"},
@@ -17,6 +18,7 @@ static const ProblemEntry problems[] = {
   {"cooling_test", ProblemCoolingTest, "gas at rest cooled by the cool_* power law (cool_* keys)"},
   {"diffusion_test", ProblemDiffusionTest, "1-mode shear/entropy/sound states for the diffusion tests (diff_* keys)"},
   {"kolmogorov", ProblemKolmogorov, "forced Kolmogorov flow with drag and cooling (kol_* keys)"},
+  {"khi", ProblemKhi, "Kelvin-Helmholtz instability, smooth McNally et al. 2012 setup (khi_* keys, periodic)"},
 };
 
 //here we find the problem we wish to solve
