@@ -60,7 +60,7 @@ enum class BCType{Open, Closed, Periodic, Dirichlet, Outflow, Hydrostatic};
 struct BoundaryCondition{
   BCType type;
   Vec4 Q_fixed{}; //Dirichlet boundary condition value
-  Real rhoK_fixed; //its entropy p/rho^(gamma-1) {dual energy}
+  Real rhoK_fixed = 0.0; //its entropy p/rho^(gamma-1) {dual energy}
 };
 
 //container grouping boundary conditions for all four walls of a grid block
