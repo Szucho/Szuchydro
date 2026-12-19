@@ -113,10 +113,12 @@ SimParams readParams(const std::string& filename){ //reads in params.txt
     if(p.dual_select != "entropy" && p.dual_select != "energy")
       throw std::runtime_error("Parameter error: unknown dual_select '" + p.dual_select
                                + "' (entropy, energy)");
-    if(p.viscosity_nu > 0.0 || p.viscosity_bulk > 0.0 || p.conduction_chi > 0.0 || p.conduction_kappa > 0.0
-       || p.diffusion_integrator == "rkl2")
-      throw std::runtime_error("Parameter error: dual_energy cannot be combined with viscosity, conduction "
-                               "or rkl2 yet");
+    //explicit diffusion sits inside the hydro stages so its heating cannot be handed to K
+    if((p.viscosity_nu > 0.0 || p.viscosity_bulk > 0.0 || p.conduction_chi > 0.0 || p.conduction_kappa > 0.0)
+       && p.diffusion_integrator != "rkl2")
+      throw std::runtime_error("Parameter error: dual_energy with viscosity or conduction needs "
+                               "diffusion_integrator rkl2 (split, so K follows the diffusive heating)");
+
   }
   const int n_free = NVAR_MAX - (int)NVAR - p.dual_energy;
   p.passive_scalars = opti("passive_scalars", 0);

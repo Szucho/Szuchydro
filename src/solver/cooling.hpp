@@ -41,7 +41,9 @@ public:
   explicit ExactCooling(const CoolingFunction& f);
   bool active() const { return active_; }
   //cools the active blocks' interior cells for dt; returns the volume-integrated energy removed
-  Real Step(Mesh& mesh, Real gamma, Real dt);
+  //eused (dual energy, DualWork::eused): cools that thermal energy
+  //E changes by the removed energy only, rho K by the same change of the thermal energy
+  Real Step(Mesh& mesh, Real gamma, Real dt, const View3D& eused = View3D());
 
 private:
   bool active_ = false;

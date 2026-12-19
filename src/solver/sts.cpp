@@ -86,7 +86,7 @@ void SuperTimeStepper::Stage(Mesh& mesh, Real tau, Real mu, Real nu, Real mut, R
 }
 
 int SuperTimeStepper::Step(Mesh& mesh, Real tau, Real dt_sts, Real gamma, const DiffusionCoeffs& d, Real drag,
-                           const WallFlags& walls, const std::function<void()>& fill_ghosts){
+                           const WallFlags& walls, const std::function<void()>& fill_ghosts, const View3D& offset){
   const int s = StagesFor(tau/dt_sts);
   if(s > max_stages_) throw std::runtime_error("RKL2: " + std::to_string(s) + " stages needed, more than sts_max_stages");
   std::vector<Real> mu, nu, mut, gt, c;
@@ -105,7 +105,7 @@ int SuperTimeStepper::Step(Mesh& mesh, Real tau, Real dt_sts, Real gamma, const 
     Kokkos::deep_copy(Kokkos::subview(F_.fx, act, all, all, all), 0.0);
     Kokkos::deep_copy(Kokkos::subview(F_.fy, act, all, all, all), 0.0);
     Kokkos::deep_copy(Kokkos::subview(reg, act, all, all, all), 0.0);
-    AddDiffusiveFluxes(mesh, mesh.get_data_view(), gamma, d, F_, walls);
+    AddDiffusiveFluxes(mesh, mesh.get_data_view(), gamma, d, F_, walls, offset);
     const Real ck = c[j - 1];
     Kokkos::parallel_for("RKL2Register",
       Kokkos::MDRangePolicy<Kokkos::Rank<4>>({0, 0, 0, 0}, {act.second, (int)reg.extent(1),
@@ -121,8 +121,9 @@ int SuperTimeStepper::Step(Mesh& mesh, Real tau, Real dt_sts, Real gamma, const 
   return s;
 }
 
-Real StsTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real drag, Real cfl_diff){
-  const Real tau_diff = DiffusiveTimeStep(mesh, gamma, d, 1.0);
+
+Real StsTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real drag, Real cfl_diff, const View3D& offset){
+  const Real tau_diff = DiffusiveTimeStep(mesh, gamma, d, 1.0, offset);
   const Real inv = (d.active() ? 1.0/tau_diff : 0.0) + 0.5*drag;
   if(inv <= 0.0) return std::numeric_limits<Real>::max();
   return cfl_diff/inv;

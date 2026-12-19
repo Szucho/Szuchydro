@@ -10,11 +10,13 @@ Calibration of the dual energy thresholds (dual_eta1, dual_eta2, dual_shock) and
   collide       dual_collide: cold gas against a wall; measured: max |T/T_RH - 1| on the plateau
   streams       dual_streams: a shocked slab moving at Mach ~ 6 of its own sound speed; measured:
                 |T_slab/T_slab(pressure from E) - 1|, the run with dual_eta1 0 as reference
+  khi           dual_khi: Kelvin-Helmholtz at shear Mach 100 (dual off fails there); measured: the
+                smallest ratio of the thermal energy used to the thermal energy in E over the snapshots
 
 Every combination of the --eta1, --eta2, --shock and --select values runs all cases (about 2 s
 per combination on one CPU core). A combination passes when compress and compress_amr stay below
-1e-6, collide below 1e-2 and streams below 1e-2. The table goes to stdout, all numbers to
-<out>/dual_thresholds.json.
+1e-6, collide below 1e-2, streams below 1e-2 and khi stays above 0.95. The table goes to stdout,
+all numbers to <out>/dual_thresholds.json.
 
   python3 scripts/dual_thresholds.py --exe build/szuchydro --out dual_calibration
 
@@ -28,7 +30,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "tests"))
 import run_tests as rt  # noqa: E402
 
 G = 1.4
-LIMITS = {"compress": 1e-6, "compress_amr": 1e-6, "collide": 1e-2, "streams": 1e-2}
+LIMITS = {"compress": 1e-6, "compress_amr": 1e-6, "collide": 1e-2, "streams": 1e-2, "khi": 0.95}
 
 
 def run(exe, case, extra, workdir, tag):
@@ -89,7 +91,7 @@ def main():
     T_ref = float(np.mean(T[slab]))
     rows = []
     print(f"{'select':8s} {'eta1':>7s} {'eta2':>5s} {'shock':>5s} | {'compress K':>10s} {'p_used':>9s} | "
-          f"{'amr K':>9s} {'p_used':>9s} | {'collide':>9s} | {'streams':>9s} | pass")
+          f"{'amr K':>9s} {'p_used':>9s} | {'collide':>9s} | {'streams':>9s} | {'khi':>6s} | pass")
     for sel, e1, e2, sh in itertools.product(a.select, a.eta1, a.eta2, a.shock):
         extra = [f"dual_eta1 {e1:g}", f"dual_eta2 {e2:g}", f"dual_shock {sh:g}", f"dual_select {sel}"]
         tag = f"{sel}_{e1:g}_{e2:g}_{sh:g}"
@@ -110,13 +112,23 @@ def main():
             r["streams"] = abs(float(np.mean(T[slab]))/T_ref - 1)
         else:
             r["streams"] = np.inf
-        r["pass"] = bool(r["compress_used"] < LIMITS["compress"]
+        o = run(exe, "dual_khi", extra, work, tag)
+        r["khi"] = 0.0
+        if o:
+            vals = []
+            for f, e in zip(*o):
+                d = rt.dual_fields(f, e, 5.0/3.0, e1, sel)
+                v = [(b[4] - b[3])/b[7]*(b[6] - b[5])/b[8] for b in f[1]]
+                vals.append(sum(float(np.sum(x[3]))*w for x, w in zip(d, v))
+                            /sum(float(np.sum(x[2]))*w for x, w in zip(d, v)))
+            r["khi"] = min(vals)
+        r["pass"] = bool(r["khi"] > LIMITS["khi"] and r["compress_used"] < LIMITS["compress"]
                          and r["compress_amr_used"] < LIMITS["compress_amr"]
                          and r["collide"] < LIMITS["collide"] and r["streams"] < LIMITS["streams"])
         rows.append(r)
         print(f"{sel:8s} {e1:7.0e} {e2:5.2f} {sh:5.2f} | {r['compress']:10.2e} {r['compress_used']:9.2e} | "
               f"{r['compress_amr']:9.2e} {r['compress_amr_used']:9.2e} | {r['collide']:9.2e} | "
-              f"{r['streams']:9.2e} | {'yes' if r['pass'] else 'no'}", flush = True)
+              f"{r['streams']:9.2e} | {r['khi']:6.3f} | {'yes' if r['pass'] else 'no'}", flush = True)
     with open(os.path.join(a.out, "dual_thresholds.json"), "w") as f:
         json.dump({"limits": LIMITS, "runs": rows}, f, indent = 1, default = float)
 

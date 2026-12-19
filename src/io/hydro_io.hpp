@@ -69,10 +69,12 @@ struct SimParams {
   //scalar_profile (zero, one, sine_x, sine_y, step_x, gauss, slab_y) unless a problem sets it; extra.bin
   int passive_scalars = 0;
   //dual energy: the entropy rho*K = p/rho^(gamma-1) at IDK, advected with the mass flux; the
-  //pressure comes from K where the thermal energy is below dual_eta1 of the largest neighbouring E,
-  //K is reset from E after every step where the thermal energy from E exceeds dual_eta2 of it or a
-  //shock is detected (compression and a relative jump of p_K above dual_shock); 0 switches eta1
-  //and shock off (solver/dual_energy.hpp, also for the tested ranges of the three thresholds)
+  //pressure comes from K where its thermal energy is below dual_eta1 of the cell's E,
+  //K is reset from E after every step where the thermal energy from E exceeds dual_eta2 of
+  //the largest neighbouring E or a shock is detected (compression and a relative jump of p_K above dual_shock)
+  //0 switches eta1 and shock off
+  //Cooling, RKL2 diffusion and problem source terms update K with E's thermal energy
+  //(solver/dual_energy.hpp, also for the tested ranges of the three thresholds)
   int dual_energy = 0;
   Real dual_eta1 = 1e-3, dual_eta2 = 0.1, dual_shock = 0.5;
   std::string dual_select = "entropy"; //eta1 tests the thermal energy from K (entropy) or from E (energy)

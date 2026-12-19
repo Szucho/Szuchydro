@@ -4,7 +4,8 @@ Fig. 1-style simplified animation (Huang & Bai 2026) for Szuchydro grid.bin outp
 line integral convolution (LIC) of the poloidal velocity, coloured by |v_p|/c_s
 (or by density, or by azimuthal vorticity), x1 = R and x2 = z.
 
-Only needs numpy, scipy, matplotlib and pillow (ffmpeg optional, for .mp4).
+Needs numpy, scipy, matplotlib, numba and pillow (ffmpeg optional, for .mp4).
+numba is required (pip install numba): the LIC kernel is compiled and runs on all cores.
 
 Examples
   # annotated still of the last frame (axes + colorbar) to check the look
@@ -15,18 +16,28 @@ Examples
 
   # vorticity version (red/blue = sense of rotation of the eddies)
   python3 animate_lic.py disk_out --field vort --tmin 80 -o disk_vorticity.mp4
+
+  python3 animate_lic.py khi_out --box --field dye --still -1 --annotate -o khi_still.png
 """
-import argparse, os, struct, sys
+import argparse, multiprocessing, os, struct, sys
+os.environ.setdefault("NUMBA_THREADING_LAYER", "workqueue")
 import numpy as np
 from scipy.ndimage import map_coordinates, gaussian_filter
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm, Normalize
+from numba import njit, prange
 
 NVAR = 4
 HDR, BLK = "<dQ", "<iqqddddQQ"   #frame header (t, nblocks), block header
 HS, BS = struct.calcsize(HDR), struct.calcsize(BLK)
+BLOCK_DTYPE = np.dtype([("i0", "<i4"), ("q1", "<i8"), ("q2", "<i8"), ("d3", "<f8"), ("d4", "<f8"),
+                        ("d5", "<f8"), ("d6", "<f8"), ("nx", "<u8"), ("ny", "<u8")])
+if BLOCK_DTYPE.itemsize != BS:
+    raise RuntimeError("BLOCK_DTYPE does not match the BLK struct layout")
+EXHDR = "<dQ"
+EXHS = struct.calcsize(EXHDR)
 
 
 #I/O
@@ -49,18 +60,52 @@ def index_frames(path):
             if len(h) < HS:
                 break
             t, nb = struct.unpack(HDR, h)
-            ncell = 0
-            for _ in range(nb):
-                b = struct.unpack(BLK, f.read(BS))
-                ncell += b[7] * b[8]
-            f.seek(ncell * NVAR * 8, 1)
+            blocks = np.frombuffer(f.read(nb*BS), dtype=BLOCK_DTYPE)
+            ncell = int((blocks["nx"]*blocks["ny"]).sum())
+            f.seek(ncell*NVAR*8, 1)
+            idx.append((pos, t, ncell))
+    return idx
+
+
+def index_extra_frames(path, ncell_per_frame):
+    """Byte offset and time of every extra.bin frame, given the cell count of each grid.bin frame."""
+    idx = []
+    with open(path, "rb") as f:
+        for ncell in ncell_per_frame:
+            pos = f.tell()
+            h = f.read(EXHS)
+            if len(h) < EXHS:
+                break
+            t, n_extra = struct.unpack(EXHDR, h)
+            f.seek(ncell * n_extra * 8, 1)
             idx.append((pos, t))
     return idx
 
 
-def load_frame(path, pos):
+def read_extra_blocks(path, pos, blocks, scalar):
+    """Cell arrays (nx, ny, 1) of extra scalar number scalar, one per block of an extra.bin frame."""
+    with open(path, "rb") as f:
+        f.seek(pos)
+        _, n_extra = struct.unpack(EXHDR, f.read(EXHS))
+        return [np.frombuffer(f.read(b[7] * b[8] * n_extra * 8), dtype="<f8").reshape(b[7], b[8], n_extra)[:, :, scalar:scalar + 1]
+                for b in blocks]
+
+
+def stitch_blocks(blocks, arrs, dx, dy, x0, y0, nx, ny):
+    """Place per-block cell arrays on the uniform canvas, repeating coarse cells to the finest level."""
+    Q = np.empty((arrs[0].shape[2], nx, ny))
+    for b, a in zip(blocks, arrs):
+        r = int(round(((b[4] - b[3]) / b[7]) / dx))
+        i0, j0 = int(round((b[3] - x0) / dx)), int(round((b[5] - y0) / dy))
+        up = np.repeat(np.repeat(a, r, 0), r, 1) if r > 1 else a
+        Q[:, i0:i0 + up.shape[0], j0:j0 + up.shape[1]] = np.moveaxis(up, 2, 0)
+    return Q
+
+
+def load_frame(path, pos, extra_path=None, extra_pos=None, scalar=0):
     """Stitch all blocks of one frame onto the finest uniform canvas.
-    Returns t, x (cell centres), y, Q with shape (NVAR, nx, ny)."""
+    Returns t, x (cell centres), y, Q with shape (NVAR, nx, ny), and dye (nx, ny) = extra/rho
+    when extra_path is given, else None."""
     with open(path, "rb") as f:
         f.seek(pos)
         t, nb = struct.unpack(HDR, f.read(HS))
@@ -72,15 +117,13 @@ def load_frame(path, pos):
     x0, x1 = min(b[3] for b in blocks), max(b[4] for b in blocks)
     y0, y1 = min(b[5] for b in blocks), max(b[6] for b in blocks)
     nx, ny = int(round((x1 - x0) / dx)), int(round((y1 - y0) / dy))
-    Q = np.empty((NVAR, nx, ny))
-    for b, a in zip(blocks, arrs):
-        r = int(round(((b[4] - b[3]) / b[7]) / dx))  #refinement ratio to finest level
-        i0, j0 = int(round((b[3] - x0) / dx)), int(round((b[5] - y0) / dy))
-        up = np.repeat(np.repeat(a, r, 0), r, 1) if r > 1 else a
-        Q[:, i0:i0 + up.shape[0], j0:j0 + up.shape[1]] = np.moveaxis(up, 2, 0)
+    Q = stitch_blocks(blocks, arrs, dx, dy, x0, y0, nx, ny)
     x = x0 + (np.arange(nx) + 0.5) * dx
     y = y0 + (np.arange(ny) + 0.5) * dy
-    return t, x, y, Q
+    dye = None
+    if extra_path is not None:
+        dye = stitch_blocks(blocks, read_extra_blocks(extra_path, extra_pos, blocks, scalar), dx, dy, x0, y0, nx, ny)[0] / Q[0]
+    return t, x, y, Q, dye
 
 
 def primitives(Q, gamma):
@@ -100,6 +143,13 @@ def vorticity_over_omega(u, v, x, y):
     return (dudz - dvdR) * x[:, None] ** 1.5
 
 
+def vorticity_box(u, v, x, y):
+    """Plain Cartesian vorticity dv/dx - du/dy on a (nx, ny) grid."""
+    dudy = np.gradient(u, y, axis=1)
+    dvdx = np.gradient(v, x, axis=0)
+    return dvdx - dudy
+
+
 def resample(field, x, y, X, Y):
     """Bilinear resample of a (nx, ny) cell-centred field onto pixel coords X, Y."""
     fi = (X - x[0]) / (x[1] - x[0])
@@ -107,46 +157,89 @@ def resample(field, x, y, X, Y):
     return map_coordinates(field, [fi, fj], order=1, mode="nearest")
 
 
-def lic(vx, vy, noise, length=30, step=0.6):
-    """Vectorised line integral convolution on an image grid (rows = z, cols = R).
+@njit(cache=True, inline="always")
+def _nearest_index(coordinate, size, periodic):
+    """Nearest pixel index along one axis (round half to even), wrapped or clipped to the image."""
+    rounded = int(np.rint(coordinate))
+    if periodic:
+        return rounded % size
+    return min(max(rounded, 0), size - 1)
+
+
+@njit(cache=True, inline="always")
+def _bilinear_sample(field, row, col, periodic):
+    """Bilinear sample of a 2-D field at fractional (row, col) with the same edge rules as the numpy lic."""
+    ny, nx = field.shape
+    row_base = int(np.floor(row))
+    col_base = int(np.floor(col))
+    if periodic:
+        weight_row = row - row_base
+        weight_col = col - col_base
+        row_next = (row_base + 1) % ny
+        col_next = (col_base + 1) % nx
+        row_base = row_base % ny
+        col_base = col_base % nx
+    else:
+        row_base = min(max(row_base, 0), ny - 2)
+        col_base = min(max(col_base, 0), nx - 2)
+        weight_row = row - row_base
+        weight_col = col - col_base
+        row_next = row_base + 1
+        col_next = col_base + 1
+    return ((1 - weight_row)*((1 - weight_col)*field[row_base, col_base] + weight_col*field[row_base, col_next])
+            + weight_row*((1 - weight_col)*field[row_next, col_base] + weight_col*field[row_next, col_next]))
+
+
+@njit(parallel=True, cache=True)
+def _lic_kernel(ux, uy, noise, hann, step, half_step, periodic):
+    """Parallel LIC over pixel rows: streamline integration both ways with Hann-weighted noise sampling."""
+    ny, nx = noise.shape
+    length = hann.shape[0]
+    directions = np.array([1.0, -1.0])
+    result = np.empty((ny, nx))
+    for row in prange(ny):
+        for col in range(nx):
+            accumulate = noise[row, col]
+            weight_sum = 1.0
+            for direction_index in range(2):
+                direction = directions[direction_index]
+                position_row = float(row)
+                position_col = float(col)
+                for k in range(length):
+                    near_row = _nearest_index(position_row, ny, periodic)
+                    near_col = _nearest_index(position_col, nx, periodic)
+                    mid_row = position_row + direction*half_step*uy[near_row, near_col]
+                    mid_col = position_col + direction*half_step*ux[near_row, near_col]
+                    mid_near_row = _nearest_index(mid_row, ny, periodic)
+                    mid_near_col = _nearest_index(mid_col, nx, periodic)
+                    new_row = position_row + direction*step*uy[mid_near_row, mid_near_col]
+                    new_col = position_col + direction*step*ux[mid_near_row, mid_near_col]
+                    if periodic:
+                        position_row = new_row % float(ny)
+                        position_col = new_col % float(nx)
+                    else:
+                        position_row = min(max(new_row, 0.0), float(ny - 1))
+                        position_col = min(max(new_col, 0.0), float(nx - 1))
+                    accumulate += hann[k]*_bilinear_sample(noise, position_row, position_col, periodic)
+                    weight_sum += hann[k]
+            result[row, col] = accumulate/weight_sum
+    return result
+
+
+def lic(vx, vy, noise, length=30, step=0.6, periodic=False):
+    """Line integral convolution on an image grid (rows = z, cols = R), run by the numba kernel _lic_kernel.
     vx, vy: velocity in pixel units (any magnitude), noise: same shape.
     Integrates `length` midpoint (RK2) steps forward and backward and averages the
     noise along the streamline with a Hann kernel. Velocity lookups are nearest-pixel
-    (the flow is smooth on pixel scales), only the noise is sampled bilinearly."""
-    ny, nx = noise.shape
+    (the flow is smooth on pixel scales), only the noise is sampled bilinearly.
+    periodic: wrap around the image edges (modulo) instead of clamping to them."""
     mag = np.hypot(vx, vy) + 1e-30
-    ux, uy = (vx / mag).ravel(), (vy / mag).ravel()
-
-    def near(fr, fc):  #nearest-pixel flat index
-        return (np.clip(np.rint(fr), 0, ny - 1).astype(np.int64) * nx
-                + np.clip(np.rint(fc), 0, nx - 1).astype(np.int64))
-
-    nz = noise.ravel()
-
-    def bilin(fr, fc):
-        r0 = np.floor(fr).astype(np.int64); c0 = np.floor(fc).astype(np.int64)
-        r0 = np.clip(r0, 0, ny - 2); c0 = np.clip(c0, 0, nx - 2)
-        wr, wc = fr - r0, fc - c0
-        i = r0 * nx + c0
-        return ((1 - wr) * ((1 - wc) * nz[i] + wc * nz[i + 1])
-                + wr * ((1 - wc) * nz[i + nx] + wc * nz[i + nx + 1]))
-
-    rows, cols = np.mgrid[0:ny, 0:nx]
-    rows, cols = rows.ravel().astype(float), cols.ravel().astype(float)
-    acc = nz.copy()
-    wsum = 1.0
-    w = 0.5 * (1 + np.cos(np.pi * np.arange(1, length + 1) / (length + 1)))  #Hann
-    hs = 0.5 * step
-    for sgn in (1.0, -1.0):
-        r, c = rows.copy(), cols.copy()
-        for k in range(length):
-            i = near(r, c)
-            j = near(r + sgn * hs * uy[i], c + sgn * hs * ux[i])
-            r = np.clip(r + sgn * step * uy[j], 0, ny - 1)
-            c = np.clip(c + sgn * step * ux[j], 0, nx - 1)
-            acc += w[k] * bilin(r, c)
-            wsum += w[k]
-    return (acc / wsum).reshape(ny, nx)
+    ux = np.ascontiguousarray(vx/mag, dtype=np.float64)
+    uy = np.ascontiguousarray(vy/mag, dtype=np.float64)
+    noise_grid = np.ascontiguousarray(noise, dtype=np.float64)
+    hann = 0.5*(1 + np.cos(np.pi*np.arange(1, length + 1)/(length + 1)))
+    half_step = 0.5*step
+    return _lic_kernel(ux, uy, noise_grid, hann, float(step), float(half_step), bool(periodic))
 
 
 #render
@@ -171,11 +264,11 @@ class Renderer:
         self.noise = gaussian_filter(noise, args.noise_blur) if args.noise_blur > 0 else noise
         self.stretch = None  #fixed LIC contrast stretch, set on first frame (no flicker)
         if args.cmap is None:
-            args.cmap = "RdBu_r" if args.field == "vort" else "managua_r"
+            args.cmap = {"vort": "RdBu_r", "dye": "magma"}.get(args.field, "managua_r")
         self.cmap = plt.get_cmap(args.cmap)
         self.vlim = None  #fixed symmetric vorticity range, set on first frame
 
-    def frame(self, x, y, Q):
+    def frame(self, x, y, Q, dye=None):
         a = self.args
         rho, u, v, p, cs = primitives(Q, self.gamma)
         U = resample(u, x, y, self.X, self.Y)
@@ -184,18 +277,25 @@ class Renderer:
             F = resample(np.hypot(u, v) / cs, x, y, self.X, self.Y)
             norm = LogNorm(a.vmin or 1e-2, a.vmax or 2.0, clip=True)
         elif a.field == "vort":
-            F = resample(vorticity_over_omega(u, v, x, y), x, y, self.X, self.Y)
+            vort = vorticity_box(u, v, x, y) if a.box else vorticity_over_omega(u, v, x, y)
+            F = resample(vort, x, y, self.X, self.Y)
             if self.vlim is None:
-                #range from the disk interior only (|z|/R < 0.25); otherwise the strong
-                #disk-wind shear layers set the scale and the eddies look washed out
-                disk = np.abs(self.Y / self.X) < 0.25
-                self.vlim = a.vmax or float(np.percentile(np.abs(F[disk]), 98))
+                if a.box:
+                    self.vlim = a.vmax or float(np.percentile(np.abs(F), 98))
+                else:
+                    #range from the disk interior only (|z|/R < 0.25); otherwise the strong
+                    #disk-wind shear layers set the scale and the eddies look washed out
+                    disk = np.abs(self.Y / self.X) < 0.25
+                    self.vlim = a.vmax or float(np.percentile(np.abs(F[disk]), 98))
             norm = Normalize(-self.vlim, self.vlim, clip=True)
+        elif a.field == "dye":
+            F = resample(dye, x, y, self.X, self.Y)
+            norm = Normalize(a.vmin or 0, a.vmax or 1, clip=True)
         else:  #density
             F = resample(rho, x, y, self.X, self.Y)
             norm = LogNorm(a.vmin or max(F.min(), F.max() * 1e-6), a.vmax or F.max(), clip=True)
         #image rows go downward, so flip the z velocity
-        tex = lic(U, -V, self.noise, a.length, a.step)
+        tex = lic(U, -V, self.noise, a.length, a.step, periodic=a.box)
         if self.stretch is None:
             lo, hi = np.percentile(tex, [1, 99])
             self.stretch = (lo, hi)
@@ -211,24 +311,72 @@ class Renderer:
         fig, ax = plt.subplots(figsize=(8, 8 * self.H / self.W + 0.6), dpi=150)
         ax.imshow(img, extent=[self.xlo, self.xhi, self.ylo, self.yhi], origin="upper",
                   interpolation="bilinear")
-        ax.set_xlabel("R"); ax.set_ylabel("z")
+        ax.set_xlabel("x" if a.box else "R")
+        ax.set_ylabel("y" if a.box else "z")
         ax.set_title(f"t = {t:.1f}")
         sm = plt.cm.ScalarMappable(norm=norm, cmap=self.cmap)
         lbl = {"vp": r"$|v_\mathrm{p}|/c_\mathrm{s}$", "rho": r"$\rho$",
-               "vort": r"$\omega_\phi/\Omega_\mathrm{K}$"}[a.field]
+               "vort": r"$\omega_\phi/\Omega_\mathrm{K}$", "dye": "dye s"}[a.field]
+        if a.box and a.field == "vort":
+            lbl = r"$\omega_z$"
         fig.colorbar(sm, ax=ax, label=lbl, fraction=0.035, pad=0.02)
         fig.savefig(path, bbox_inches="tight")
         plt.close(fig)
+
+
+WORKER_RENDERER = None
+WORKER_PATH = None
+WORKER_EXTRA_PATH = None
+WORKER_SCALAR = 0
+
+
+def get_pool_context():
+    """Fork context where available (workers inherit the renderer), else the default context."""
+    if "fork" in multiprocessing.get_all_start_methods():
+        return multiprocessing.get_context("fork")
+    return multiprocessing.get_context()
+
+
+def init_worker(renderer, path, extra_path, scalar):
+    """Pool initializer: keep the shared renderer and file paths in module globals."""
+    global WORKER_RENDERER, WORKER_PATH, WORKER_EXTRA_PATH, WORKER_SCALAR
+    WORKER_RENDERER, WORKER_PATH, WORKER_EXTRA_PATH, WORKER_SCALAR = renderer, path, extra_path, scalar
+
+
+def render_one_frame(frame_index):
+    """Load and render one frame from (byte position, extra.bin position); return the uint8 image."""
+    pos, extra_pos = frame_index
+    _, x, y, Q, dye = load_frame(WORKER_PATH, pos, WORKER_EXTRA_PATH, extra_pos, WORKER_SCALAR)
+    img, norm = WORKER_RENDERER.frame(x, y, Q, dye)
+    return (img*255).astype(np.uint8)
+
+
+def render_frames_parallel(renderer, sel, path, extra_path, extra_pos, scalar, jobs):
+    """Render the frames in sel: the first serially (fixes LIC stretch and vorticity range), the rest in a pool, in order."""
+    first_pos = sel[0][0]
+    t, x, y, Q, dye = load_frame(path, first_pos, extra_path, extra_pos.get(first_pos), scalar)
+    img, norm = renderer.frame(x, y, Q, dye)
+    frames = [(img*255).astype(np.uint8)]
+    print(f"\r  frame 1/{len(sel)}  t={t:.1f}", end="", flush=True)
+    frame_indexes = [(pos, extra_pos.get(pos)) for pos, _, _ in sel[1:]]
+    with get_pool_context().Pool(jobs, initializer=init_worker, initargs=(renderer, path, extra_path, scalar)) as pool:
+        for n, image in enumerate(pool.imap(render_one_frame, frame_indexes, chunksize=1), start=1):
+            frames.append(image)
+            print(f"\r  frame {n + 1}/{len(sel)}  t={sel[n][1]:.1f}", end="", flush=True)
+    print()
+    return frames
 
 
 def main():
     ap = argparse.ArgumentParser(description="Fig.1-style LIC animation of Szuchydro output")
     ap.add_argument("outdir", help="simulation output dir (contains grid.bin, meta.txt)")
     ap.add_argument("-o", "--out", nargs="+", default=["disk_lic.gif"],
-                    help="one or more of .gif / .mp4 (or one .png with --still)")
-    ap.add_argument("--field", choices=["vp", "rho", "vort"], default="vp",
-                    help="colour: |v_p|/c_s, density, or vorticity omega_phi/Omega_K")
-    ap.add_argument("--cmap", default=None, help="default: managua_r (vp, rho), RdBu_r (vort)")
+                    help="one or more of .gif / .mp4 (or one .png with --still); default disk_lic.gif")
+    ap.add_argument("--field", choices=["vp", "rho", "vort", "dye"], default="vp",
+                    help="colour: |v_p|/c_s, density, vorticity omega_phi/Omega_K, or dye (extra.bin scalar / rho)")
+    ap.add_argument("--box", action="store_true", help="Cartesian box (x, y, plain vorticity, periodic LIC) instead of the disk R-z plane")
+    ap.add_argument("--scalar", type=int, default=0, help="dye: index of the extra.bin scalar")
+    ap.add_argument("--cmap", default=None, help="default: managua_r (vp, rho), RdBu_r (vort), magma (dye)")
     ap.add_argument("--vmin", type=float, default=None)
     ap.add_argument("--vmax", type=float, default=None, help="for vort: symmetric limit (default: 98th pct inside the disk)")
     ap.add_argument("--width", type=int, default=960, help="output width in pixels")
@@ -245,6 +393,7 @@ def main():
     ap.add_argument("--contrast", type=float, default=0.75, help="0 = flat colour, 1 = full LIC")
     ap.add_argument("--noise-blur", type=float, default=0.8)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--jobs", type=int, default=1, help="parallel worker processes for the frames (output identical to --jobs 1); numba already uses all cores in lic, default stays 1")
     a = ap.parse_args()
 
     path = os.path.join(a.outdir, "grid.bin")
@@ -252,17 +401,24 @@ def main():
     idx = index_frames(path)
     if not idx:
         sys.exit("no frames in " + path)
+    extra_path = os.path.join(a.outdir, "extra.bin") if a.field == "dye" else None
+    extra_pos = {}
+    if extra_path is not None:
+        extra_idx = index_extra_frames(extra_path, [f[2] for f in idx])
+        if len(extra_idx) != len(idx):
+            sys.exit(f"{len(extra_idx)} frames in {extra_path}, {len(idx)} in {path}")
+        extra_pos = {g[0]: e[0] for g, e in zip(idx, extra_idx)}
     if a.still is not None:
         sel = [idx[a.still]]
     else:
         sel = [f for f in idx if a.tmin <= f[1] <= a.tmax][::a.every]
     print(f"{len(idx)} frames in file, rendering {len(sel)}")
 
-    t, x, y, Q = load_frame(path, sel[0][0])
+    t, x, y, Q, dye = load_frame(path, sel[0][0], extra_path, extra_pos.get(sel[0][0]), a.scalar)
     R = Renderer(x, y, a.width, a, gamma)
 
     if a.still is not None:
-        img, norm = R.frame(x, y, Q)
+        img, norm = R.frame(x, y, Q, dye)
         if a.annotate:
             R.save_annotated(img, norm, t, a.out[0])
         else:
@@ -271,12 +427,15 @@ def main():
         return
 
     frames = []
-    for n, (pos, _) in enumerate(sel):
-        t, x, y, Q = load_frame(path, pos)
-        img, norm = R.frame(x, y, Q)
-        frames.append((img * 255).astype(np.uint8))
-        print(f"\r  frame {n + 1}/{len(sel)}  t={t:.1f}", end="", flush=True)
-    print()
+    if a.jobs > 1:
+        frames = render_frames_parallel(R, sel, path, extra_path, extra_pos, a.scalar, a.jobs)
+    else:
+        for n, (pos, _, _) in enumerate(sel):
+            t, x, y, Q, dye = load_frame(path, pos, extra_path, extra_pos.get(pos), a.scalar)
+            img, norm = R.frame(x, y, Q, dye)
+            frames.append((img * 255).astype(np.uint8))
+            print(f"\r  frame {n + 1}/{len(sel)}  t={t:.1f}", end="", flush=True)
+        print()
 
     for out in a.out:
         write_movie(out, frames, a.fps, R.W, R.H)

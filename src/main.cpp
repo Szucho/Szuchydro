@@ -52,7 +52,6 @@ Real compute_cfl_dt_impl(Mesh& mesh, Real gamma, Real cfl_max, const DualEnergy&
   Real max_wave_speed = 0.0;
   //these are for the dual energy, they tell us when to use entropy instead of the conserved E
   const Real eta1 = de.eta1;
-  const int ni = nx1 + 2*nghost, nj = nx2 + 2*nghost;
   const bool sel_e = de.select_energy;
 
   Kokkos::parallel_reduce(
@@ -71,7 +70,7 @@ Real compute_cfl_dt_impl(Mesh& mesh, Real gamma, Real cfl_max, const DualEnergy&
       Real u = q_cell[IM1]/rho;
       Real v = q_cell[IM2]/rho;
       Real p = (gamma - 1.0)*(q_cell[IEN] - rho*0.5*(u*u + v*v));
-      p = dual_cfl_pressure<DUAL>(p, data, b, i, j, ni, nj, gamma, eta1, sel_e); //calculate pressure from entropy
+      p = dual_cfl_pressure<DUAL>(p, data, b, i, j, gamma, eta1, sel_e); //calculate pressure from entropy
       Real cs = Kokkos::sqrt(gamma*p/rho);
 
       Real speed = (Kokkos::abs(u) + cs)/dx1 + (Kokkos::abs(v) + cs)/dx2;
@@ -263,9 +262,13 @@ int main(int argc, char* argv[]){
     dual.shock = par.dual_shock;
     dual.select_energy = par.dual_select == "energy";
     integrator.set_dual_energy(dual);
-    if(dual.on && (hooks.cooling.active() || hooks.source_terms || hooks.linear_drag > 0.0))
-      throw std::runtime_error("Parameter error: dual_energy cannot be combined with cooling, a drag or "
-                               "operator-split problem sources yet");
+    //split operators (cooling, RKL2, problem source terms): K follows their change of the thermal energy
+    const DualWork dual_work = dual.on ? AllocateDualWork(mesh.inputs()) : DualWork();
+    auto dual_before = [&](){ if(dual.on) DualBeforeOperator(mesh, par.gamma, dual, dual_work); };
+    auto dual_after = [&](){ if(dual.on) DualAfterOperator(mesh, par.gamma, dual_work); };
+    //the operators' view of the offset and e_used: none with eta1 = 0 (the plain code's arithmetic)
+    const View3D dual_offset = (dual.on && dual.eta1 > 0.0) ? dual_work.offset : View3D();
+    const View3D dual_eused = (dual.on && dual.eta1 > 0.0) ? dual_work.eused : View3D();
 
     if(sts && !diff.active() && hooks.linear_drag <= 0.0)
       throw std::runtime_error("Parameter error: diffusion_integrator rkl2 needs viscosity, conduction or a problem drag");
@@ -545,7 +548,8 @@ int main(int argc, char* argv[]){
                                   " at t = " + std::to_string(t) +
                                   ": the solution contains non-physical values (NaN, rho <= 0 or p <= 0)");
         if(sts){ //RKL2: the step stays CFL-limited unless the stage cap sts_max_stages would be exceeded
-          dt_sts = StsTimeStep(mesh, par.gamma, diff, hooks.linear_drag, par.cfl_diff);
+          dual_before(); //the stability limit with the temperature the operator will see
+          dt_sts = StsTimeStep(mesh, par.gamma, diff, hooks.linear_drag, par.cfl_diff, dual_offset);
           const Real dt_max = stepper.MaxStep(dt_sts);
           if((dt_max < dt_cfl) != sts_capped){
             sts_capped = dt_max < dt_cfl;
@@ -579,8 +583,14 @@ int main(int argc, char* argv[]){
         if(hooks.begin_step) hooks.begin_step(mesh, dt);
         //one RKL2 substep of length tau (Strang: half before and half after the hydro step)
         auto sts_half = [&](Real tau){
+          dual_before();
           const int s = stepper.Step(mesh, tau, dt_sts, par.gamma, diff, hooks.linear_drag, sts_walls,
-                                     [&](){ exchange_ghosts(); apply_bcs(); });
+                                     [&](){ exchange_ghosts(); apply_bcs(); }, dual_offset);
+          if(dual.on){
+            dual_after();
+            exchange_ghosts();
+            apply_bcs();
+          }
           if(s != sts_last_s){
             sts_last_s = s;
             std::ostringstream msg;
@@ -594,7 +604,9 @@ int main(int argc, char* argv[]){
         };
         //one exact cooling substep of length tau, then ghost cells again
         auto cool_half = [&](Real tau){
-          const Real e = cooling.Step(mesh, par.gamma, tau);
+          dual_before();
+          const Real e = cooling.Step(mesh, par.gamma, tau, dual_eused);
+          if(dual.on && dual.eta1 <= 0.0) dual_after(); //with e_used the cooling updates rho K itself
           cool_removed_step += e;
           cumulative_radiated += e;
           exchange_ghosts();
@@ -610,7 +622,11 @@ int main(int argc, char* argv[]){
                         [&](){ exchange_ghosts(), apply_bcs(); }); //between stages
         //you work hard, you recover harder
         ApplyReflux(mesh, dt);
-        if(hooks.source_terms) hooks.source_terms(mesh, dt);
+        if(hooks.source_terms){
+          dual_before();
+          hooks.source_terms(mesh, dt);
+          dual_after();
+        }
         exchange_ghosts();
         apply_bcs();
         if(dual.on){ //reset K from E where E is reliable (needs the neighbours, then fresh ghosts)

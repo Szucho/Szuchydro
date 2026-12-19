@@ -62,10 +62,11 @@ struct DiffusionCoeffs{
 WallFlags ReflectingWallFlags(Mesh& mesh, const GridBC& bc);
 
 //adds the viscous and conductive fluxes of the state U to F and to the flux register
+//offset (dual energy, non-empty): the temperature comes from E_th + offset (DualBeforeOperator)
 void AddDiffusiveFluxes(Mesh& mesh, const View4D& U, Real gamma, const DiffusionCoeffs& d,
-                        const FaceFluxes& F, const WallFlags& walls);
+                        const FaceFluxes& F, const WallFlags& walls, const View3D& offset = View3D());
 
 //cfl_diff times the limit with the power-law conductivity, cell by cell (D0: the constant part of D)
-Real PowerLawTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real D0, Real cfl_diff);
+Real PowerLawTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real D0, Real cfl_diff, const View3D& offset = View3D());
 //cfl_diff times the explicit stability limit, minimum over the active blocks
-Real DiffusiveTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real cfl_diff);
+Real DiffusiveTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real cfl_diff, const View3D& offset = View3D());

@@ -8,7 +8,11 @@
    cool_mode hotspot   T = T0 (1 + cool_amp exp(-r^2/(2 cool_sigma^2))) around the domain centre
  cool_heat H > 0: a constant heating rate per volume, added inside the hydro stages, so that a
  uniform gas settles where rho^2 Lambda(T) = H.
+ gas_u0: a uniform bulk velocity along x (default 0)
+ with periodic x the solution is the one at rest, shifted (cold and fast, the dual energy tests).
 */
+
+
 void ProblemCoolingTest(Mesh& mesh, const SimParams& par, ProblemHooks& hooks){
   const auto& s = par.store;
   const Real gamma = par.gamma;
@@ -20,6 +24,7 @@ void ProblemCoolingTest(Mesh& mesh, const SimParams& par, ProblemHooks& hooks){
   const Real A = (mode == "hotspot") ? s.get_real("cool_amp") : 0.0;
   const Real sig = (mode == "hotspot") ? s.get_real("cool_sigma", 0.1) : 1.0;
   const Real heat = s.get_real("cool_heat", 0.0);
+  const Real u0 = s.get_real("gas_u0", 0.0);
   if(heat < 0.0) throw std::runtime_error("Parameter error: cool_heat must be >= 0");
   const Real T0 = p0/rho0;
   const Real xc = 0.5*(par.xmin + par.xmax), yc = 0.5*(par.ymin + par.ymax);
@@ -36,10 +41,11 @@ void ProblemCoolingTest(Mesh& mesh, const SimParams& par, ProblemHooks& hooks){
         const Real x = x0 + (i - ng + 0.5)*dx, y = y0 + (j - ng + 0.5)*dy;
         const Real r2 = (x - xc)*(x - xc) + (y - yc)*(y - yc);
         const Real T = T0*(1.0 + A*Kokkos::exp(-r2/(2.0*sig*sig)));
-        data(slot, i, j, IDN) = p0/T;
-        data(slot, i, j, IM1) = 0.0;
+        const Real rho = p0/T;
+        data(slot, i, j, IDN) = rho;
+        data(slot, i, j, IM1) = rho*u0;
         data(slot, i, j, IM2) = 0.0;
-        data(slot, i, j, IEN) = p0/(gamma - 1.0);
+        data(slot, i, j, IEN) = p0/(gamma - 1.0) + 0.5*rho*u0*u0;
       });
   }
   PowerLawCoolingFromParams(par, hooks);

@@ -1,4 +1,5 @@
 #include "solver/cooling.hpp"
+#include "core/hydro_config.hpp"
 #include <cmath>
 #include <stdexcept>
 
@@ -37,7 +38,7 @@ ExactCooling::ExactCooling(const CoolingFunction& f){
   active_ = true;
 }
 
-Real ExactCooling::Step(Mesh& mesh, Real gamma, Real dt){
+Real ExactCooling::Step(Mesh& mesh, Real gamma, Real dt, const View3D& eused){
   if(!active_) return 0.0;
   const int n_active = mesh.num_active_blocks();
   const int ng = mesh.inputs().nghost, nx1 = mesh.inputs().nx1_block, nx2 = mesh.inputs().nx2_block;
@@ -48,12 +49,14 @@ Real ExactCooling::Step(Mesh& mesh, Real gamma, Real dt){
   const int n = n_;
   const Real gm1 = gamma - 1.0, yfac = yfac_;
   Real removed = 0.0;
+  const bool dual = eused.extent(0) > 0; //dual energy: the thermal energy the hydro uses, and rho K
+  const View3D EU = eused;
   Kokkos::parallel_reduce("ExactCooling",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, ng, ng}, {n_active, ng + nx1, ng + nx2}),
     KOKKOS_LAMBDA(const int b, const int i, const int j, Real& sum){
       const Real rho = U(b, i, j, IDN);
       const Real ekin = 0.5*(U(b, i, j, IM1)*U(b, i, j, IM1) + U(b, i, j, IM2)*U(b, i, j, IM2))/rho;
-      const Real eint = U(b, i, j, IEN) - ekin;
+      const Real eint = dual ? EU(b, i, j) : U(b, i, j, IEN) - ekin;
       const Real t0 = gm1*eint/rho;
       if(t0 <= T(0)) return; //at or below the floor: no cooling
       //segment of t0 (the last one continues above the table), Y(t0) on it
@@ -75,7 +78,16 @@ Real ExactCooling::Step(Mesh& mesh, Real gamma, Real dt){
            : T(m)*Kokkos::pow(1.0 + (1.0 - am)*(Y(m) - ynew)/cm, 1.0/(1.0 - am));
       }
       const Real enew = rho*t1/gm1;
-      U(b, i, j, IEN) = ekin + enew;
+      if(dual){ //E loses eint - enew, rho K gets the change in thermal precision
+        U(b, i, j, IEN) += enew - eint;
+        //a cell whose thermal energy came from K: rho K from enew directly
+        //(adding the change would cancel when the gas cools by a large factor)
+        //otherwise K keeps its own offset from E
+        const Real ek = U(b, i, j, IDK)*Kokkos::pow(rho, gm1)/gm1;
+        U(b, i, j, IDK) = (eint == ek) ? gm1*Kokkos::pow(rho, -gm1)*enew
+                                       : U(b, i, j, IDK) + gm1*Kokkos::pow(rho, -gm1)*(enew - eint);
+      }
+      else U(b, i, j, IEN) = ekin + enew;
       sum += (eint - enew)*bdx1(b)*bdx2(b);
     }, removed);
   return removed;

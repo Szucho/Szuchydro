@@ -1353,17 +1353,29 @@ def test_cool(exe, name, workdir):
 
 def dual_fields(frame, extra, gamma = 1.4, eta1 = 1e-3, select = "entropy"):
     """Per block: rho, the pressure from K, from E and the one the flux kernels use (dual energy:
-    rho K is extra variable 0; the eta1 test compares with the largest E of the cell and its 4
-    neighbours inside the block, as the code does for interior cells)."""
+    rho K is extra variable 0; the eta1 test compares with the cell's own E, as the code does)."""
     out = []
     for a, e in zip(frame[2], extra):
         rho, mx, my, E = a[..., 0], a[..., 1], a[..., 2], a[..., 3]
         pE = (gamma - 1)*(E - 0.5*(mx*mx + my*my)/rho)
         pK = e[..., 0]*rho**(gamma - 1)
-        Ep = np.pad(E, 1, mode = "edge")
-        Emax = np.maximum.reduce([E, Ep[:-2, 1:-1], Ep[2:, 1:-1], Ep[1:-1, :-2], Ep[1:-1, 2:]])
         test = pE if select == "energy" else pK
-        out.append((rho, pK, pE, np.where((test >= (gamma - 1)*eta1*Emax) & (pE > 0), pE, pK)))
+        out.append((rho, pK, pE, np.where((test >= (gamma - 1)*eta1*E) & (pE > 0), pE, pK)))
+    return out
+
+
+def global_cells(frame, extra):
+    """All cells of a uniform-grid snapshot as one array (Nx, Ny, 4 + extra) by global index, so runs
+    with different block sizes can be compared cell by cell."""
+    b0 = frame[1][0]
+    dx, dy = (b0[4] - b0[3])/b0[7], (b0[6] - b0[5])/b0[8]
+    x0, y0 = min(b[3] for b in frame[1]), min(b[5] for b in frame[1])
+    nx = int(round((max(b[4] for b in frame[1]) - x0)/dx))
+    ny = int(round((max(b[6] for b in frame[1]) - y0)/dy))
+    out = np.zeros((nx, ny, 4 + extra[0].shape[-1]))
+    for b, a, e in zip(frame[1], frame[2], extra):
+        i0, j0 = int(round((b[3] - x0)/dx)), int(round((b[5] - y0)/dy))
+        out[i0:i0 + b[7], j0:j0 + b[8]] = np.concatenate([a, e], axis = -1)
     return out
 
 
@@ -1414,6 +1426,7 @@ def test_dual(exe, name, workdir):
             return None
         fr = read_frames(os.path.join(outdir, "grid.bin"))
         ex = read_extra(outdir, fr) if os.path.exists(os.path.join(outdir, "extra.bin")) else None
+        res.last_outdir = outdir
         return fr, ex
 
     def same(fa, fb):
@@ -1493,10 +1506,8 @@ def test_dual(exe, name, workdir):
             x, Q, K = x_line(fr[-1], ex[-1])
             rho = Q[:, 0]
             eth = Q[:, 3] - 0.5*Q[:, 1]**2/rho
-            Ep = np.pad(Q[:, 3], 1, mode = "edge")
-            Emax = np.maximum.reduce([Q[:, 3], Ep[:-2], Ep[2:]])
             ek = K*rho**0.4/0.4
-            T = 0.4*np.where((ek >= (1e-3 if tag != "E" else 0.0)*Emax) & (eth > 0), eth, ek)/rho
+            T = 0.4*np.where((ek >= (1e-3 if tag != "E" else 0.0)*Q[:, 3]) & (eth > 0), eth, ek)/rho
             sl = np.abs(x - (0.5 + 4.0*fr[-1][0])) < 0.08
             runs[tag] = (float(np.mean(rho[sl])), float(np.mean(T[sl])))
         s, r2, p2 = wall_shock(1e-6)
@@ -1541,6 +1552,140 @@ def test_dual(exe, name, workdir):
         lv = max(bb[0] for f in b[0] for bb in f[1])
         res.check("finest level reached", lv, lv == 2, "= 2")
         return res
+    if name == "dual_block_consistency":
+        grids = []
+        for extra in ([], ["nx1_block 64", "nx2_block 64"]):
+            out = run("dual_hotspot_moving", extra)
+            if out is None:
+                return res
+            fr, ex = out
+            grids.append([global_cells(f, e) for f, e in zip(fr, ex)])
+            if not extra:
+                for k, what in ((0, "mass"), (3, "total energy E")):
+                    d = max(abs(totals(f)[k]/totals(fr[0])[k] - 1) for f in fr)
+                    res.check(f"{what} conserved, 16 blocks (max relative change)", d, d < 1e-14, "< 1e-14")
+        ok = all(np.array_equal(a, b) for a, b in zip(*grids))
+        res.check("16 blocks vs one block: every cell bit-identical (rho, m, E, rho K)", int(ok), ok, "= 1")
+        return res
+    if name in ("dual_cool_cold", "dual_cool_warm"):
+        laws = [("alpha 0.5", [], [(0.01, 79.05694150420949, 0.5)]),
+                ("alpha 1", ["cool_alpha 1.0", "cool_lambda0 2500.0", "cool_tfloor 1e-10"],
+                 [(1e-10, 2.5e-7, 1.0)]),
+                ("alpha -1", ["cool_alpha -1.0", "cool_lambda0 6350.0"], [(0.01, 635000.0, -1.0)])]
+        for tag, extra, seg in laws:
+            move = ["gas_u0 374.0"] if name == "dual_cool_cold" else []
+            out = run("cool_powerlaw", extra + move + ["dual_energy 1", "n_frames 10"])
+            if out is None:
+                return res
+            fr, ex = out
+            errK = errE = dKE = 0.0
+            for f, e in zip(fr, ex):
+                Te = cooling_temperature(f[0], 10.0, seg)
+                for r, pk, pe, pu in dual_fields(f, e):
+                    errK = max(errK, float(np.max(np.abs(pk/r/Te - 1))))
+                    errE = max(errE, float(np.max(np.abs(pe/r/Te - 1))))
+                    dKE = max(dKE, float(np.max(np.abs(pk/pe - 1))))
+            if name == "dual_cool_cold":
+                #Mach 100: 100 times more steps than at rest; the plain code at rest with that many steps
+                #reaches 4e-11 for alpha -1 (rounding of the exact integration, step by step)
+                res.check(f"T from K vs exact, every snapshot ({tag})", errK, errK < 1e-10, "< 1e-10")
+                h = read_hist(res.last_outdir)
+                d = abs(h["Etot"][-1] + h["int_Q_rad"][-1] - h["Etot"][0])/(h["Eint"][0])
+                res.check(f"E lost = integrated Q_rad, relative to E_th ({tag})", d, d < 1e-9, "< 1e-9")
+            else:
+                res.check(f"T from E vs exact, every snapshot ({tag})", errE, errE < 1e-12, "< 1e-12")
+                res.check(f"K = K_E, every snapshot ({tag})", dKE, dKE < 1e-12, "< 1e-12")
+        return res
+    if name == "dual_cond_moving":
+        runs = {}
+        pl = ["conduction_chi 0", "conduction_kappa 0.02"]
+        for tag, extra in (("K", []), ("E", ["dual_eta1 0"]), ("K pl", pl), ("E pl", pl + ["dual_eta1 0"])):
+            out = run("dual_entropy_moving", extra)
+            if out is None:
+                return res
+            runs[tag] = out
+        for law in ("", " pl"):
+            (fa, ea), (fb, eb) = runs["K" + law], runs["E" + law]
+            d = nk = 0
+            for f1, e1, f2, e2 in zip(fa, ea, fb, eb):
+                for x1, x2 in zip(dual_fields(f1, e1), dual_fields(f2, e2, eta1 = 0.0)):
+                    d = max(d, float(np.max(np.abs(x1[3]/x1[0]/(x2[3]/x2[0]) - 1))))
+            nk = sum(int(np.sum(pu == pk)) for r, pk, pe, pu in dual_fields(fa[-1], ea[-1]))
+            ncell = sum(a[..., 0].size for a in fa[-1][2])
+            lab = "power law" if law else "constant chi"
+            res.check(f"T from K vs the pressure-from-E run ({lab})", d, d < 1e-4, "< 1e-4")
+            res.check(f"cells using K at the end ({lab})", nk, nk == ncell, f"= {ncell}")
+        out = run("dual_cold_compress", ["conduction_chi 1e-3", "diffusion_integrator rkl2"])
+        if out is None:
+            return res
+        fr, ex = out
+        dK = max(float(np.max(np.abs(pk/(1e-8*r**1.4) - 1))) for r, pk, pe, pu in dual_fields(fr[-1], ex[-1]))
+        res.check("cold collapse with conduction: max |K/K0 - 1| (T from K, not E's noise)", dK, dK < 0.05,
+                  "< 0.05")
+        return res
+    if name == "dual_visc_heating":
+        out = run("dual_shear_cold", [])
+        if out is None:
+            return res
+        fr, ex = out
+        def ints(f, e):
+            v = [(b[4] - b[3])/b[7]*(b[6] - b[5])/b[8] for b in f[1]]
+            KE = sum(float(np.sum(0.5*(a[..., 1]**2 + a[..., 2]**2)/a[..., 0]))*w for a, w in zip(f[2], v))
+            eK = sum(float(np.sum(k[..., 0]*a[..., 0]**0.4/0.4))*w for a, k, w in zip(f[2], e, v))
+            return KE, eK
+        KE0, eK0 = ints(fr[0], ex[0])
+        worst = 0.0
+        for f, e in zip(fr[1:], ex[1:]):
+            KE, eK = ints(f, e)
+            worst = max(worst, abs((eK - eK0)/(KE0 - KE) - 1))
+        res.check("thermal energy from K gained / kinetic energy lost - 1 (every snapshot)", worst, worst < 1e-3,
+                  "< 1e-3")
+        d = dual_fields(fr[1], ex[1])
+        dk = max((float(np.max(np.abs(pk/pe - 1)[pu == pk])) if np.any(pu == pk) else 0.0)
+                 for r, pk, pe, pu in d)
+        nk = sum(int(np.sum(pu == pk)) for r, pk, pe, pu in d)
+        res.check("first snapshot: cells still using K", nk, nk > 0, "> 0")
+        res.check("first snapshot, cells using K: max |p_K/p_E - 1|", dk, dk < 1e-2, "< 1e-2")
+        return res
+    if name == "dual_khi_shear":
+        out = run("dual_khi", [])
+        if out is None:
+            return res
+        fr, ex = out
+        g = 5.0/3.0
+        worst = 1.0
+        for f, e in zip(fr, ex):
+            d = dual_fields(f, e, g)
+            v = [(b[4] - b[3])/b[7]*(b[6] - b[5])/b[8] for b in f[1]]
+            eu = sum(float(np.sum(pu))*w for (r, pk, pe, pu), w in zip(d, v))
+            ee = sum(float(np.sum(pe))*w for (r, pk, pe, pu), w in zip(d, v))
+            worst = min(worst, eu/ee)
+        res.check("thermal energy used / thermal energy in E (min over snapshots)", worst, worst > 0.95,
+                  "> 0.95")
+        return res
+    if name == "dual_hooks":
+        out = run("kol_laminar_steady", ["diffusion_integrator rkl2", "kol_cool_tau 0.2", "kol_F 0.05",
+                                         "dual_energy 1", "dual_eta2 1", "dual_shock 0", "n_frames 4"])
+        if out is None:
+            return res
+        fr, ex = out
+        dk = max(float(np.max(np.abs(pk/pe - 1)))
+                 for f, e in zip(fr, ex) for r, pk, pe, pu in dual_fields(f, e))
+        res.check("no resets, K followed cooling hook, RKL2 heating, drag: max |K/K_E - 1|", dk, dk < 1e-8,
+                  "< 1e-8")
+        return res
+    if name == "dual_wb_cool":
+        a = run("cool_wb_floor", ["diffusion_integrator rkl2", "reconstruct primitive"])
+        b = run("cool_wb_floor", ["diffusion_integrator rkl2", "dual_energy 1", "dual_eta1 0"])
+        if a is None or b is None:
+            return res
+        ok = same(a[0], b[0])
+        res.check("rho, m, E bit-identical to dual off (cooling, RKL2 viscosity and conduction)", int(ok), ok,
+                  "= 1")
+        dk = max(float(np.max(np.abs(pk/pe - 1)))
+                 for f, e in zip(*b) for r, pk, pe, pu in dual_fields(f, e, eta1 = 0.0))
+        res.check("K = K_E", dk, dk < 1e-12, "< 1e-12")
+        return res
     if name == "invalid_dual":
         cases = [("invalid_dual", [], "dual_eta1 -0.1"), ("invalid_dual", ["dual_eta1 1"], None),
                  ("invalid_dual", ["dual_eta1 0.001", "dual_eta2 0"], None),
@@ -1551,7 +1696,7 @@ def test_dual(exe, name, workdir):
                  ("invalid_dual", ["dual_eta1 0.001", "reconstruct conserved"], None),
                  ("invalid_dual", ["dual_eta1 0.001", "passive_scalars 3"], None),
                  ("invalid_dual", ["dual_eta1 0.001", "viscosity_nu 0.01"], None),
-                 ("cool_powerlaw", ["dual_energy 1"], None)]
+                 ("invalid_dual", ["dual_eta1 0.001", "conduction_chi 0.01"], None)]
         for case, extra, tag in cases:
             code, log, dt, outdir = run_variant(exe, case, extra, workdir)
             res.runtime += dt
@@ -1561,6 +1706,8 @@ def test_dual(exe, name, workdir):
             res.check(f"'Parameter error' ({tag})", int(found), found, "= 1")
         ok = run("invalid_dual", ["dual_eta1 0.001", "passive_scalars 2"])
         res.check("dual energy with 2 passive scalars runs", int(ok is not None), ok is not None, "= 1")
+        ok = run("cool_powerlaw", ["dual_energy 1", "viscosity_nu 0.01", "diffusion_integrator rkl2"])
+        res.check("dual energy with cooling, viscosity and rkl2 runs", int(ok is not None), ok is not None, "= 1")
         return res
     return None
 
@@ -1878,7 +2025,9 @@ def test_case(exe, name, workdir):
                 "scalar_contact", "invalid_scalar"):
         return test_scalar(exe, name, workdir)
     if name in ("dual_cold_compress", "dual_conservation", "dual_eta0_identical", "dual_collide", "dual_streams",
-                "dual_amr", "dual_wb_amr_pulse_far", "dual_wb_amr_pulse", "invalid_dual"):
+                "dual_amr", "dual_wb_amr_pulse_far", "dual_wb_amr_pulse", "invalid_dual", "dual_block_consistency",
+                "dual_cool_cold", "dual_cool_warm", "dual_cond_moving", "dual_visc_heating", "dual_khi_shear",
+                "dual_hooks", "dual_wb_cool"):
         return test_dual(exe, name, workdir)
     if name in ("cool_powerlaw", "cool_floor", "cool_broken", "cool_dt_independent",
                 "cool_strang_order", "cool_budget", "cool_wb_floor", "invalid_cool"):
@@ -2458,7 +2607,9 @@ ALL = ["sod_uniform", "sod_smr", "sod_amr", "sod_amr_level2",
        "cool_powerlaw", "cool_floor", "cool_broken", "cool_dt_independent", "cool_strang_order", "cool_budget",
        "cool_wb_floor", "invalid_cool", "scalar_advect", "scalar_consistency", "scalar_conservation", "scalar_wb",
        "scalar_contact", "invalid_scalar", "dual_cold_compress", "dual_conservation", "dual_eta0_identical",
-       "dual_collide", "dual_streams", "dual_amr", "dual_wb_amr_pulse_far", "dual_wb_amr_pulse", "invalid_dual"]
+       "dual_collide", "dual_streams", "dual_amr", "dual_wb_amr_pulse_far", "dual_wb_amr_pulse", "invalid_dual",
+       "dual_block_consistency", "dual_cool_cold", "dual_cool_warm", "dual_cond_moving", "dual_visc_heating",
+       "dual_khi_shear", "dual_hooks", "dual_wb_cool"]
 
 
 def main():

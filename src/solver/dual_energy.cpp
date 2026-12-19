@@ -25,7 +25,7 @@ void DualEnergySelect(Mesh& mesh, const View4D& U, Real gamma, const DualEnergy&
   Kokkos::parallel_for("DualEnergySelect",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {n_active, ni, nj}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){
-      Eu(b, i, j) = dual_energy_used(U, b, i, j, ni, nj, gamma, eta1, sel_e); //we fill here
+      Eu(b, i, j) = dual_energy_used(U, b, i, j, gamma, eta1, sel_e); //we fill here
     });
 }
 
@@ -67,4 +67,55 @@ void DualEnergySync(Mesh& mesh, Real gamma, const DualEnergy& de){ //resync of i
   Kokkos::parallel_for("DualEnergySyncCopy",
     Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, ng, ng}, {n_active, ng + nx1, ng + nx2}),
     KOKKOS_LAMBDA(const int b, const int i, const int j){ U(b, i, j, IDK) = Kn(b, i, j, IDK); });
+}
+
+
+//4 work arrays sized like 1 var of the mesh
+DualWork AllocateDualWork(const MeshInputs& in){
+  const int ni = in.nx1_block + 2*in.nghost, nj = in.nx2_block + 2*in.nghost;
+  DualWork w;
+  w.offset = View3D("dual_offset", in.max_blocks, ni, nj);
+  w.eused = View3D("dual_eused", in.max_blocks, ni, nj);
+  w.eth0 = View3D("dual_eth0", in.max_blocks, ni, nj);
+  w.rho0 = View3D("dual_rho0", in.max_blocks, ni, nj);
+  return w;
+}
+
+//e_used, O and the snapshot in every cell of the active block (O=0 with eta1=0)
+void DualBeforeOperator(Mesh& mesh, Real gamma, const DualEnergy& de, const DualWork& w){
+  const int n_active = mesh.num_active_blocks();
+  if(n_active == 0 || !de.on) return;
+  const int ng = mesh.inputs().nghost;
+  const int ni = mesh.inputs().nx1_block + 2*ng, nj = mesh.inputs().nx2_block + 2*ng;
+  View4D U = mesh.get_data_view();
+  const View3D O = w.offset, eu = w.eused, eth0 = w.eth0, rho0 = w.rho0;
+  const Real eta1 = de.eta1;
+  const bool sel_e = de.select_energy;
+  Kokkos::parallel_for("DualBeforeOperator",
+    Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, 0, 0}, {n_active, ni, nj}),
+    KOKKOS_LAMBDA(const int b, const int i, const int j){
+      const Real r = U(b, i, j, IDN), mx = U(b, i, j, IM1), my = U(b, i, j, IM2);
+      const Real eth = U(b, i, j, IEN) - 0.5*(mx*mx + my*my)/r;
+      eth0(b, i, j) = eth;
+      rho0(b, i, j) = r;
+      eu(b, i, j) = (eta1 > 0.0) ? dual_thermal_used(U, b, i, j, gamma, eta1, sel_e) : eth;
+      O(b, i, j) = eu(b, i, j) - eth;
+    });
+}
+
+//follow up of rho*K in the interior cells
+void DualAfterOperator(Mesh& mesh, Real gamma, const DualWork& w){
+  const int n_active = mesh.num_active_blocks();
+  if(n_active == 0) return;
+  const int ng = mesh.inputs().nghost;
+  const int nx1 = mesh.inputs().nx1_block, nx2 = mesh.inputs().nx2_block;
+  View4D U = mesh.get_data_view();
+  const View3D eth0 = w.eth0, rho0 = w.rho0;
+  Kokkos::parallel_for("DualAfterOperator",
+    Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, ng, ng}, {n_active, ng + nx1, ng + nx2}),
+    KOKKOS_LAMBDA(const int b, const int i, const int j){
+      const Real r = U(b, i, j, IDN), mx = U(b, i, j, IM1), my = U(b, i, j, IM2);
+      const Real deth = U(b, i, j, IEN) - 0.5*(mx*mx + my*my)/r - eth0(b, i, j);
+      U(b, i, j, IDK) = U(b, i, j, IDK)*r/rho0(b, i, j) + (gamma - 1.0)*Kokkos::pow(r, 1.0 - gamma)*deth;
+    });
 }

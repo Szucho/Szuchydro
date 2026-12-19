@@ -19,6 +19,8 @@
  For the power-law conductivity, both at constant pressure gas_p0:
    tlinear      T linear in y from diff_t1 (ymin) to diff_t2 (ymax)   relaxes to T^(n + 1) linear in y
    hotspot      T = T0 (1 + A exp(-r^2/(2 diff_sigma^2))) around the domain centre
+
+ gas_u0: a uniform bulk velocity along x added to every mode (default 0; the dual energy tests)
 */
 
 
@@ -38,6 +40,7 @@ void ProblemDiffusionTest(Mesh& mesh, const SimParams& par, ProblemHooks&){
   const Real t1 = (mode == "tlinear") ? s.get_real("diff_t1") : T0;
   const Real t2 = (mode == "tlinear") ? s.get_real("diff_t2") : T0;
   const Real sig = (mode == "hotspot") ? s.get_real("diff_sigma", 0.1) : 1.0;
+  const Real u0 = s.get_real("gas_u0", 0.0);
   const Real xc = 0.5*(par.xmin + par.xmax), yc = 0.5*(par.ymin + par.ymax);
 
 
@@ -78,6 +81,7 @@ void ProblemDiffusionTest(Mesh& mesh, const SimParams& par, ProblemHooks&){
           p = p0*(1.0 + gamma*d);
           v = cs*d;
         }
+        u += u0;
         //applying them
         h(b.slot_id, i, j, IDN) = rho;
         h(b.slot_id, i, j, IM1) = rho*u;

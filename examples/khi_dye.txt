@@ -20,7 +20,7 @@ Nt 1000            # only sets the first time step guess, the CFL condition take
 t0 0.0
 tf 20.0
 cfl 0.4
-n_frames 240       # snapshots written to grid.bin
+n_frames 800       # snapshots written to grid.bin
 
 # --- mesh refinement ---
 use_amr 0          # 0 = static mesh

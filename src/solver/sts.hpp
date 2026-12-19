@@ -36,9 +36,10 @@ public:
   //largest step whose two halves need at most max_stages stages each
   Real MaxStep(Real dt_sts) const;
 
-  //advance the mesh data by tau; fill_ghosts after every stage (exchange + boundaries); returns s
+  //advance the mesh data by tau; fill_ghosts after every stage (exchange + boundaries); returns s;
+  //offset (dual energy): the conduction temperature from E_th + offset (DualBeforeOperator)
   int Step(Mesh& mesh, Real tau, Real dt_sts, Real gamma, const DiffusionCoeffs& d, Real drag,
-           const WallFlags& walls, const std::function<void()>& fill_ghosts);
+           const WallFlags& walls, const std::function<void()>& fill_ghosts, const View3D& offset = View3D());
 
   //per-stage coefficients (mu, nu, mut, gt) and the flux weights c_k for s stages
   static void Coefficients(int s, std::vector<Real>& mu, std::vector<Real>& nu, std::vector<Real>& mut,
@@ -57,4 +58,4 @@ private:
 };
 
 //cfl_diff times the forward-Euler limit of diffusion plus drag: 1/(1/tau_diff + alpha/2)
-Real StsTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real drag, Real cfl_diff);
+Real StsTimeStep(Mesh& mesh, Real gamma, const DiffusionCoeffs& d, Real drag, Real cfl_diff, const View3D& offset = View3D());
