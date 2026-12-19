@@ -43,7 +43,8 @@ Physics problems checks:
     particle_*          Lagrangian particle (port of Sedimentation): unit checks (drag law, root solve, heat
                         exchange, CIC across levels), kinematics, stopping (Epstein, Stokes), terminal speed in a
                         wb atmosphere, energy and momentum budgets, temperature, AMR, dual energy, stiff
-                        two-way coupling, escape
+                        two-way coupling, escape particle_many_*: several particles from a particle_file
+                        (independent = single runs, shared cells conserve, kick order, output, AMR, escape)
     hist_*              history output (history.hst): conservation, agreement with snapshots,
                         interval independence, kinetic-energy budgets (viscous, pressure work, Kolmogorov)
     sts_*               RKL2 super-time-stepping (diffusion_integrator rkl2): decay rates, time order,
@@ -2014,17 +2015,37 @@ def test_wb_harmonic_axes(exe, workdir):
 PARTICLE_KB, PARTICLE_MP = 1.380649e-16, 1.672622e-24
 
 
-def read_particle_hst(outdir):
-    """particle.hst: column names from the '#' header, data as a dict of arrays."""
-    path = os.path.join(outdir, "particle.hst")
+def read_hst_table(path):
+    """a .hst text file: column names from the '#' header, data as a dict of arrays"""
     with open(path) as f:
         names = f.readline()[1:].split()
     data = np.atleast_2d(np.loadtxt(path))
     return {n: data[:, k] for k, n in enumerate(names)}
 
 
+def read_particle_hst(outdir, pid = 0):
+    """particle.hst rows of particle pid, with the columns of particles_budget.hst (same records) added"""
+    h = read_hst_table(os.path.join(outdir, "particle.hst"))
+    b = read_hst_table(os.path.join(outdir, "particles_budget.hst"))
+    sel = h["id"] == pid
+    out = {n: v[sel] for n, v in h.items()}
+    for n, v in b.items():
+        if n not in out:
+            out[n] = v
+    return out
+
+
+def write_particle_file(workdir, name, rows):
+    """particle_file for a test: rows of (id, x, y, vx, vy, mass, radius, T)"""
+    with open(os.path.join(workdir, name), "w") as f:
+        f.write("# id x y vx vy mass radius T\n")
+        for r in rows:
+            f.write(" ".join(repr(float(v)) if k else str(int(v)) for k, v in enumerate(r)) + "\n")
+
+
+
 def read_particles_bin(outdir):
-    """particles.bin: per snapshot (t, array (n, 9): x y vx vy mass radius T active T_max)."""
+    """particles.bin: per snapshot (t, array (n, 10): id x y vx vy mass radius T active T_max)."""
     out = []
     with open(os.path.join(outdir, "particles.bin"), "rb") as f:
         while True:
@@ -2032,7 +2053,7 @@ def read_particles_bin(outdir):
             if len(h) < 16:
                 break
             t, n = struct.unpack("<dQ", h)
-            out.append((t, np.frombuffer(f.read(72*n), dtype="<f8").reshape(n, 9)))
+            out.append((t, np.frombuffer(f.read(80*n), dtype="<f8").reshape(n, 10)))
     return out
 
 
@@ -2253,7 +2274,7 @@ def test_particle(exe, name, workdir):
         res.check("snapshots in grid.bin and particles.bin", len(parts), len(parts) == len(frames), f"= {len(frames)}")
         worst = 2
         for f, (t, rec) in list(zip(frames, parts))[1:]:
-            x, y = rec[0, 0], rec[0, 1]
+            x, y = rec[0, 1], rec[0, 2]
             lv = [bk[0] for bk in f[1] if bk[3] <= x < bk[4] and bk[5] <= y < bk[6]]
             worst = min([worst] + lv)
         res.check("level of the particle's block (after the first regrid)", worst, worst == 2, "= 2")
@@ -2316,6 +2337,188 @@ def test_particle(exe, name, workdir):
             res.check(f"gas pressure at the particle, min/initial ({tag})", pmin, pmin > 0.5, "> 0.5")
         return res
 
+    if name in ("invalid_particle_duplicate_id", "invalid_particle_file_and_keys", "invalid_particle_file_missing"):
+        rows = [(1, 5e6, 5e6, 0, 0, 1e-5, 0.01, 150.0), (2, 6e6, 5e6, 0, 0, 1e-5, 0.01, 150.0)]
+        if name == "invalid_particle_duplicate_id":
+            rows[1] = (1,) + rows[1][1:]
+            extra, need = ["particle_file bad_ids.dat"], "unique"
+        elif name == "invalid_particle_file_and_keys":
+            extra, need = ["particle_file bad_ids.dat", "particle_x 5e6"], "together"
+        else:
+            extra, need = ["particle_file no_such_file.dat"], "cannot open"
+        write_particle_file(workdir, "bad_ids.dat", rows)
+        code, log, dt, outdir = run_variant(exe, "particle_many", extra, workdir)
+        res.runtime += dt
+        res.check("non-zero exit code", code, code != 0, "!= 0")
+        ok = "Parameter error" in log and need in log
+        res.check(f"'Parameter error' naming '{need}'", int(ok), ok, "= 1")
+        return res
+
+    def per_id(out, ids):
+        return {i: read_particle_hst(out, i) for i in ids}
+
+    if name == "particle_many_independent":
+        m1, m2, m3 = 1.2566370614e-5, 1.0053096491e-4, 1.5707963268e-6
+        rows = [(1, 2.1e6, 2.9e6, 100.0, 50.0, m1, 0.01, 150.0),
+                (2, 7.3e6, 2.2e6, -80.0, 120.0, m2, 0.02, 200.0),
+                (3, 4.6e6, 7.7e6, 30.0, -150.0, m3, 0.005, 120.0)]
+        write_particle_file(workdir, "many3.dat", rows)
+        out = run("particle_many", ["particle_file many3.dat"])
+        if out is None:
+            return res
+        many = per_id(out, (1, 2, 3))
+        for r in rows:
+            write_particle_file(workdir, f"one{r[0]}.dat", [r])
+            single = run("particle_many", [f"particle_file one{r[0]}.dat"])
+            if single is None:
+                return res
+            a, b = many[r[0]], read_particle_hst(single, r[0])
+            res.check(f"id {r[0]}: same records as its single run", len(a["t"]), len(a["t"]) == len(b["t"]),
+                      f"= {len(b['t'])}")
+            if len(a["t"]) != len(b["t"]):
+                return res
+            v = float(max(np.max(np.abs(a[k] - b[k])) for k in ("vx", "vy"))/np.hypot(r[3], r[4]))
+            x = float(max(np.max(np.abs(a[k] - b[k])) for k in ("x", "y"))/1e7)
+            T = float(np.max(np.abs(a["T"]/b["T"] - 1.0)))
+            res.check(f"id {r[0]}: velocity vs single run (/v0)", v, v < 1e-10, "< 1e-10")
+            res.check(f"id {r[0]}: position vs single run (/L)", x, x < 1e-10, "< 1e-10")
+            res.check(f"id {r[0]}: temperature vs single run (relative)", T, T < 1e-10, "< 1e-10")
+        slowed = float(many[2]["vx"][-1]/many[2]["vx"][0])
+        res.check("drag acted (id 2: vx/vx0)", slowed, slowed < 0.9, "< 0.9")
+        #a tiny particle_cfl: the fastest particle (id 2, |vx| + |vy| = 200) must set the first step
+        out = run("particle_many", ["particle_file many3.dat", "particle_cfl 1e-4"])
+        if out is None:
+            return res
+        t = read_hst_table(os.path.join(out, "particles_budget.hst"))["t"]
+        want = 1e-4*3.125e5/200.0
+        d = float(abs(t[1]/want - 1.0))
+        res.check("first step = particle_cfl dx/(|vx| + |vy|) of the fastest", d, d < 1e-12, "< 1e-12")
+        return res
+
+    if name in ("particle_many_shared", "particle_many_order", "particle_many_output"):
+        a, m = 0.125, 4.0/3.0*np.pi*0.125**3*3.0
+        depth = 0.03125
+        rows = [(1, 0.51, 0.49, 1000.0, 300.0, m, a, 150.0), (2, 0.53, 0.50, -500.0, 800.0, m, a, 400.0)]
+        write_particle_file(workdir, "shared.dat", rows)
+        extra = ["particle_file shared.dat"] + (["particle_hst_ids 2"] if name == "particle_many_output" else [])
+        out = run("particle_many_stiff", extra)
+        if out is None:
+            return res
+        if name == "particle_many_shared":
+            b = read_hst_table(os.path.join(out, "particles_budget.hst"))
+            p0 = m*(abs(rows[0][3]) + abs(rows[1][3]))
+            for k in ("x", "y"):
+                P = b["sum_p" + k] + depth*b["gas_m" + k]
+                e = float(np.max(np.abs(P - P[0])))/p0
+                res.check(f"momentum {k}, particles + gas (relative to sum |m v|)", e, e < 1e-12, "< 1e-12")
+            tot = depth*b["gas_E"] + b["sum_Ekin"] + b["sum_Eheat"] + b["sum_radiated"]
+            e = float(np.max(np.abs(tot - tot[0]))/b["sum_Ekin"][0])
+            res.check("energy budget (relative to E_kin)", e, e < 1e-9, "< 1e-9")
+            h = per_id(out, (1, 2))
+            fin = all(np.all(np.isfinite(h[i]["vx"])) for i in (1, 2))
+            res.check("all finite", int(fin), fin, "= 1")
+            S = [0.0, 0.0]
+            for k, i in enumerate((1, 2)):
+                w = np.hypot(h[i]["vx"] - h[i]["u_p"], h[i]["vy"] - h[i]["v_p"])
+                S[k] = float(w[-1]/np.hypot(rows[k][3], rows[k][4]))
+            res.check("relative speeds at the end (/v0, worst)", max(S), max(S) < 0.05, "< 0.05")
+            W = [float(h[i]["drag_work"][-1]) for i in (1, 2)]
+            res.check("each particle's own drag work (smaller, erg)", min(W), min(W) > 0.0, "> 0")
+            D = [float(h[i]["dissipated"][-1]) for i in (1, 2)]
+            d = abs(sum(D) - b["sum_dissipated"][-1])/abs(b["sum_dissipated"][-1])
+            res.check("per-particle dissipations add up to the budget's", d, d < 1e-14, "< 1e-14")
+            again = run("particle_many_stiff", ["particle_file shared.dat", "outdir particle_many_again_out"])
+            if again is None:
+                return res
+            same = open(os.path.join(out, "particles.bin"), "rb").read() == \
+                   open(os.path.join(again, "particles.bin"), "rb").read()
+            res.check("two runs bit-identical (particles.bin)", int(same), same, "= 1")
+            return res
+        if name == "particle_many_order":
+            swapped = [(2,) + rows[0][1:], (1,) + rows[1][1:]]
+            write_particle_file(workdir, "swapped.dat", swapped)
+            out2 = run("particle_many_stiff", ["particle_file swapped.dat"])
+            if out2 is None:
+                return res
+            fa, fb = read_particles_bin(out)[-1][1], read_particles_bin(out2)[-1][1]
+            #grain at 0.51 is id 1 in the first run, id 2 in the second
+            d = 0.0
+            for ia, ib, r in ((0, 1, rows[0]), (1, 0, rows[1])):
+                v0 = np.hypot(r[3], r[4])
+                d = max(d, float(np.hypot(fa[ia, 3] - fb[ib, 3], fa[ia, 4] - fb[ib, 4])/v0))
+            res.check("kick order changes the result (relative)", d, d > 0.0, "> 0")
+            res.check("by no more than the splitting effect", d, d < 1e-3, "< 1e-3")
+            return res
+        h = read_hst_table(os.path.join(out, "particle.hst"))
+        ids = sorted(set(h["id"].astype(int)))
+        res.check("particle.hst ids (particle_hst_ids 2)", ids[0] if len(ids) == 1 else -1, ids == [2], "= [2]")
+        b = read_hst_table(os.path.join(out, "particles_budget.hst"))
+        res.check("one particle.hst line per budget line", len(h["t"]), len(h["t"]) == len(b["t"]),
+                  f"= {len(b['t'])}")
+        frames = read_particles_bin(out)
+        grid = read_frames(os.path.join(out, "grid.bin"))
+        ok = len(frames) == len(grid) and all(f[1].shape[0] == 2 and list(f[1][:, 0]) == [1.0, 2.0] for f in frames)
+        res.check("particles.bin: every snapshot holds ids 1, 2", int(ok), ok, "= 1")
+        last = frames[-1][1]
+        px = float(np.sum(last[:, 5]*last[:, 3]))
+        d = abs(px - b["sum_px"][-1])/abs(b["sum_px"][-1])
+        res.check("sum m vx: budget vs particles.bin (final)", d, d < 1e-14, "< 1e-14")
+        return res
+
+    if name == "particle_many_amr":
+        m, a = 1.2566370614e4, 10.0
+        rows = [(1, 4.0e6, 4.0e6, -3.0e4, -2.0e4, m, a, 150.0), (2, 6.0e6, 4.2e6, 3.0e4, -1.0e4, m, a, 150.0),
+                (3, 5.0e6, 6.0e6, 0.0, 3.0e4, m, a, 150.0)]
+        write_particle_file(workdir, "amr3.dat", rows)
+        out = run("particle_many_amr", ["particle_file amr3.dat"])
+        if out is None:
+            return res
+        b = read_hst_table(os.path.join(out, "particles_budget.hst"))
+        h = per_id(out, (1, 2, 3))
+        dp = sum(abs(m*(h[i]["vx"][-1] - h[i]["vx"][0])) + abs(m*(h[i]["vy"][-1] - h[i]["vy"][0])) for i in (1, 2, 3))
+        for k in ("x", "y"):
+            P = b["sum_p" + k] + 3.125e5*b["gas_m" + k]
+            e = float(np.max(np.abs(P - P[0])))/dp
+            res.check(f"momentum {k} with AMR (relative to the particles' change)", e, e < 1e-7, "< 1e-7")
+        frames, parts = read_frames(os.path.join(out, "grid.bin")), read_particles_bin(out)
+        worst = 2
+        for f, (t, rec) in list(zip(frames, parts))[1:]:
+            for q in rec:
+                lv = [bk[0] for bk in f[1] if bk[3] <= q[1] < bk[4] and bk[5] <= q[2] < bk[6]]
+                worst = min([worst] + lv)
+        res.check("level of every particle's block (after the first regrid)", worst, worst == 2, "= 2")
+        return res
+
+    if name == "particle_many_escape":
+        m = 1.2566370614e-5
+        stay = [(1, 3.0e6, 5.0e6, 100.0, 0.0, m, 0.01, 150.0), (2, 5.0e6, 2.0e6, 0.0, 80.0, m, 0.01, 150.0)]
+        go = (7, 9.5e6, 5.0e6, 3.0e4, 0.0, m, 0.01, 150.0)
+        write_particle_file(workdir, "esc3.dat", stay + [go])
+        write_particle_file(workdir, "esc2.dat", stay)
+        out = run("particle_many_outflow", ["particle_file esc3.dat"])
+        ref = run("particle_many_outflow", ["particle_file esc2.dat"])
+        if out is None or ref is None:
+            return res
+        g = read_particle_hst(out, 7)
+        res.check("id 7 active at the start", float(g["active"][0]), g["active"][0] == 1.0, "= 1")
+        res.check("id 7 inactive after leaving", float(g["active"][-1]), g["active"][-1] == 0.0, "= 0")
+        last = read_particles_bin(out)[-1][1]
+        res.check("id 7 still in particles.bin, inactive", float(last[2, 8]), last[2, 0] == 7 and last[2, 8] == 0.0,
+                  "= 0")
+        b = read_hst_table(os.path.join(out, "particles_budget.hst"))
+        res.check("n_active at the end", float(b["n_active"][-1]), b["n_active"][-1] == 2, "= 2")
+        for i in (1, 2):
+            a, c = read_particle_hst(out, i), read_particle_hst(ref, i)
+            n = min(len(a["t"]), len(c["t"]))
+            same_t = n > 0 and np.array_equal(a["t"][:n], c["t"][:n])
+            if not same_t:
+                #time steps differ while id 7 limits them: compare at the end only
+                d = float(np.hypot(a["vx"][-1] - c["vx"][-1], a["vy"][-1] - c["vy"][-1])/100.0)
+            else:
+                d = float(np.max(np.hypot(a["vx"][:n] - c["vx"][:n], a["vy"][:n] - c["vy"][:n]))/100.0)
+            res.check(f"id {i} vs the run without id 7 (/v0)", d, d < 1e-10, "< 1e-10")
+        return res
+
     if name == "particle_escape":
         out = run(name, [])
         if out is None:
@@ -2358,7 +2561,7 @@ def test_case(exe, name, workdir):
                 "sts_strang_order", "sts_sound_damping", "sts_walls", "sts_wb_rest",
                 "sts_integrators", "sts_drag_rate", "invalid_sts"):
         return test_sts(exe, name, workdir)
-    if name.startswith("particle_"):
+    if name.startswith("particle_") or name in ("invalid_particle_duplicate_id", "invalid_particle_file_and_keys", "invalid_particle_file_missing"):
         return test_particle(exe, name, workdir)
     if name == "hist_interval_independent":
         return test_hist_interval_independent(exe, workdir)
@@ -2935,7 +3138,10 @@ ALL = ["sod_uniform", "sod_smr", "sod_amr", "sod_amr_level2",
        "dual_block_consistency", "dual_cool_cold", "dual_cool_warm", "dual_cond_moving", "dual_visc_heating",
        "dual_khi_shear", "dual_hooks", "dual_wb_cool", "particle_unit", "particle_off", "particle_kinematics",
        "particle_stopping", "particle_terminal", "particle_energy", "particle_temperature", "particle_amr",
-       "particle_dual", "particle_stiff", "particle_escape", "invalid_particle_missing", "invalid_particle_drag"]
+       "particle_dual", "particle_stiff", "particle_escape", "invalid_particle_missing", "invalid_particle_drag",
+       "particle_many_independent", "particle_many_shared", "particle_many_order", "particle_many_output",
+       "particle_many_amr", "particle_many_escape", "invalid_particle_duplicate_id", "invalid_particle_file_and_keys",
+       "invalid_particle_file_missing"]
 
 
 def main():

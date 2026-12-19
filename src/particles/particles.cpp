@@ -2,7 +2,10 @@
 #include "solver/dual_energy.hpp"
 #include <algorithm>
 #include <cmath>
+#include <fstream>
 #include <iomanip>
+#include <set>
+#include <sstream>
 #include <limits>
 #include <stdexcept>
 
@@ -16,14 +19,56 @@ ParticleParams ReadParticleParams(const SimParams& par){
     if(!s.has(key)) throw std::runtime_error("Parameter error: particles 1 needs '" + key + "'");
     return s.get_real(key);
   };
-  pp.init.x = need("particle_x");
-  pp.init.y = need("particle_y");
-  pp.init.vx = s.get_real("particle_vx", 0.0);
-  pp.init.vy = s.get_real("particle_vy", 0.0);
-  pp.init.mass = need("particle_mass");
-  pp.init.radius = need("particle_radius");
-  pp.init.T = need("particle_T");
-  pp.init.T_max = pp.init.T;
+  const char* keys[] = {"particle_x", "particle_y", "particle_vx", "particle_vy", "particle_mass",
+                        "particle_radius", "particle_T"};
+  if(s.has("particle_file")){
+    for(const char* k : keys)
+      if(s.has(k)) throw std::runtime_error(std::string("Parameter error: particle_file and '") + k +
+                                            "' together (give the particles either way, not both)");
+    const std::string path = s.get("particle_file");
+    std::ifstream f(path);
+    if(!f) throw std::runtime_error("Parameter error: cannot open particle_file '" + path + "'");
+    std::string line;
+    int n_line = 0;
+    while(std::getline(f, line)){
+      ++n_line;
+      const auto c = line.find('#');
+      if(c != std::string::npos) line = line.substr(0, c);
+      if(line.find_first_not_of(" \t\r\n") == std::string::npos) continue;
+      std::istringstream ss(line);
+      Particle q;
+      std::string extra;
+      if(!(ss >> q.id >> q.x >> q.y >> q.vx >> q.vy >> q.mass >> q.radius >> q.T) || (ss >> extra))
+        throw std::runtime_error("Parameter error: particle_file line " + std::to_string(n_line) +
+                                 ": need id x y vx vy mass radius T");
+      pp.init.push_back(q);
+    }
+    if(pp.init.empty()) throw std::runtime_error("Parameter error: particle_file '" + path + "' has no particles");
+  }else{
+    Particle q;
+    q.x = need("particle_x");
+    q.y = need("particle_y");
+    q.vx = s.get_real("particle_vx", 0.0);
+    q.vy = s.get_real("particle_vy", 0.0);
+    q.mass = need("particle_mass");
+    q.radius = need("particle_radius");
+    q.T = need("particle_T");
+    pp.init.push_back(q);
+  }
+  std::sort(pp.init.begin(), pp.init.end(), [](const Particle& a, const Particle& b){ return a.id < b.id; });
+  for(std::size_t k = 0; k < pp.init.size(); ++k){
+    Particle& q = pp.init[k];
+    q.T_max = q.T;
+    if(q.id < 0 || (k > 0 && q.id == pp.init[k - 1].id))
+      throw std::runtime_error("Parameter error: particle ids must be unique and >= 0 (id " +
+                               std::to_string(q.id) + ")");
+    const bool inside = q.x >= par.xmin && q.x <= par.xmax && q.y >= par.ymin && q.y <= par.ymax;
+    if(!inside) throw std::runtime_error("Parameter error: particle " + std::to_string(q.id) +
+                                         " starts outside the domain");
+    if(!(q.mass > 0.0) || !(q.radius > 0.0) || !(q.T > 0.0))
+      throw std::runtime_error("Parameter error: particle " + std::to_string(q.id) +
+                               ": mass, radius and T must be > 0");
+  }
   pp.mu = s.get_real("particle_mu", 2.3);
   pp.diameter = s.get_real("particle_gas_diameter", 2.89e-8);
   const std::string drag = s.get("particle_drag", "auto");
@@ -47,11 +92,22 @@ ParticleParams ReadParticleParams(const SimParams& par){
   pp.refine = s.get_int("particle_refine", 1) == 1;
   pp.hst_interval = s.get_int("particle_hst_interval", 1);
 
-  const bool inside = pp.init.x >= par.xmin && pp.init.x <= par.xmax &&
-                      pp.init.y >= par.ymin && pp.init.y <= par.ymax;
-  if(!inside) throw std::runtime_error("Parameter error: the particle starts outside the domain");
-  if(!(pp.init.mass > 0.0) || !(pp.init.radius > 0.0) || !(pp.init.T > 0.0))
-    throw std::runtime_error("Parameter error: particle_mass, particle_radius and particle_T must be > 0");
+  //TODO: revisit: per-particle lines for the listed ids (comma-separated), totals in particles_budget.hst
+  if(s.has("particle_hst_ids")){
+    std::string list = s.get("particle_hst_ids");
+    std::replace(list.begin(), list.end(), ',', ' ');
+    std::istringstream ss(list);
+    std::string tok;
+    while(ss >> tok){
+      std::size_t pos = 0;
+      int id = -1;
+      try{ id = std::stoi(tok, &pos); }catch(const std::exception&){ pos = 0; }
+      const bool known = std::any_of(pp.init.begin(), pp.init.end(), [id](const Particle& q){ return q.id == id; });
+      if(pos != tok.size() || !known)
+        throw std::runtime_error("Parameter error: particle_hst_ids: '" + tok + "' is not a particle id");
+      pp.hst_ids.push_back(id);
+    }
+  }
   if(!(pp.mu > 0.0) || !(pp.diameter > 0.0) || !(pp.c_heat > 0.0))
     throw std::runtime_error("Parameter error: particle_mu, particle_gas_diameter, particle_c_heat must be > 0");
   if(pp.eps_rad < 0.0 || pp.eps_rad > 1.0 || pp.accommodation < 0.0 || pp.accommodation > 1.0 ||
@@ -151,7 +207,17 @@ bool build_cic_stencil(const Mesh& mesh, Real x, Real y, CICStencil& S){
 
 
 ParticleSystem::ParticleSystem(const ParticleParams& pp, Real gamma, bool dual, Real dual_eta1, bool dual_select_energy)
-  : pp_(pp), gamma_(gamma), dual_(dual), eta1_(dual_eta1), sel_e_(dual_select_energy), p_(pp.init){}
+  : pp_(pp), gamma_(gamma), dual_(dual), eta1_(dual_eta1), sel_e_(dual_select_energy), p_(pp.init),
+    led_(pp.init.size()), hst_on_(pp.init.size(), pp.hst_ids.empty()){
+  for(std::size_t k = 0; k < p_.size(); ++k)
+    for(int id : pp.hst_ids) if(p_[k].id == id) hst_on_[k] = true;
+}
+
+bool ParticleSystem::active() const {
+  if(!pp_.on) return false;
+  for(const Particle& q : p_) if(q.active) return true;
+  return false;
+}
 
 bool ParticleSystem::stencil(const Mesh& mesh, Real x, Real y, CICStencil& S) const {
   if(!build_cic_stencil(mesh, x, y, S)) return false;
@@ -164,16 +230,16 @@ bool ParticleSystem::stencil(const Mesh& mesh, Real x, Real y, CICStencil& S) co
   return true;
 }
 
-void ParticleSystem::gravity(const Mesh& mesh, const PotentialFn& phi, Real& gx, Real& gy) const {
+void ParticleSystem::gravity(const Mesh& mesh, const PotentialFn& phi, const Particle& q, Real& gx, Real& gy) const {
   gx = 0.0;
   gy = 0.0;
   if(!phi) return;
-  const int b = find_particle_block(mesh, p_.x, p_.y);
+  const int b = find_particle_block(mesh, q.x, q.y);
   Real dx = mesh.inputs().domain.x1max - mesh.inputs().domain.x1min, dy = dx;
   for(const auto& bptr : mesh.blocks()) if(bptr->slot_id == b){ dx = bptr->dx1(); dy = bptr->dx2(); }
   const Real ex = 1e-3*dx, ey = 1e-3*dy;
-  gx = -(phi(p_.x + ex, p_.y) - phi(p_.x - ex, p_.y))/(2.0*ex);
-  gy = -(phi(p_.x, p_.y + ey) - phi(p_.x, p_.y - ey))/(2.0*ey);
+  gx = -(phi(q.x + ex, q.y) - phi(q.x - ex, q.y))/(2.0*ex);
+  gy = -(phi(q.x, q.y + ey) - phi(q.x, q.y - ey))/(2.0*ey);
 }
 
 bool ParticleSystem::gas_at(Mesh& mesh, Real x, Real y, GasAtParticle& gas, Real& inv_gas_mass, CICStencil& S){
@@ -207,39 +273,41 @@ bool ParticleSystem::gas_at(Mesh& mesh, Real x, Real y, GasAtParticle& gas, Real
   return true;
 }
 
-void ParticleSystem::half_kick(Mesh& mesh, Real dt, const PotentialFn& phi){
+void ParticleSystem::half_kick(Mesh& mesh, Real dt, const PotentialFn& phi, int k_p){
   using namespace particle_const;
+  Particle& q = p_[k_p]; //k-th particle in the particle list
+  ParticleLedger& l = led_[k_p];
   CICStencil S;
   GasAtParticle gas;
   Real inv_gas_mass;
-  if(!gas_at(mesh, p_.x, p_.y, gas, inv_gas_mass, S)){ p_.active = false; return; }
+  if(!gas_at(mesh, q.x, q.y, gas, inv_gas_mass, S)){ q.active = false; return; }
   View4D data = mesh.get_data_view();
   auto sc = scratch_;
 
   Real gx, gy;
-  gravity(mesh, phi, gx, gy);
+  gravity(mesh, phi, q, gx, gy);
   const Real h = 0.5*dt;
   const GasKinetics kin = gas_kinetics(gas, pp_.mu, pp_.diameter);
-  const DragLaw law = drag_law(pp_.drag, p_.radius, kin);
+  const DragLaw law = drag_law(pp_.drag, q.radius, kin);
 
   //implicit two-way kick: only the length of w' needs the root solve
-  const Real vgx = p_.vx + gx*h, vgy = p_.vy + gy*h;
+  const Real vgx = q.vx + gx*h, vgy = q.vy + gy*h;
   const Real w0x = vgx - gas.u, w0y = vgy - gas.v;
   const Real W = std::sqrt(w0x*w0x + w0y*w0y);
-  const Real beta = 1.0/p_.mass + inv_gas_mass;
+  const Real beta = 1.0/q.mass + inv_gas_mass;
   const Real s = implicit_drag_speed(law, W, h*beta);
   Real F = 0.0, dF = 0.0;
   if(s > 0.0) law.eval(s, F, dF);
   const Real K = s > 0.0 ? F/s : 0.0;
   const Real factor = W > 0.0 ? s/W : 1.0;
-  const Real dvx = -h*K/p_.mass*w0x*factor;
-  const Real dvy = -h*K/p_.mass*w0y*factor;
-  p_.vx = vgx + dvx;
-  p_.vy = vgy + dvy;
-  const Real dke_p = 0.5*p_.mass*((p_.vx*p_.vx + p_.vy*p_.vy) - (vgx*vgx + vgy*vgy));
+  const Real dvx = -h*K/q.mass*w0x*factor;
+  const Real dvy = -h*K/q.mass*w0y*factor;
+  q.vx = vgx + dvx;
+  q.vy = vgy + dvy;
+  const Real dke_p = 0.5*q.mass*((q.vx*q.vx + q.vy*q.vy) - (vgx*vgx + vgy*vgy));
 
   //back-reaction: momentum -m dv, exact kinetic energy per cell; returns the gas' kinetic energy change
-  const Real Jx = -p_.mass*dvx, Jy = -p_.mass*dvy;
+  const Real Jx = -q.mass*dvx, Jy = -q.mass*dvy;
   Kokkos::parallel_for("ParticleMomentum", Kokkos::RangePolicy<ExecutionSpace>(0, 1), KOKKOS_LAMBDA(int){
     Real dke = 0.0;
     for(int k = 0; k < S.n; ++k){
@@ -258,22 +326,23 @@ void ParticleSystem::half_kick(Mesh& mesh, Real dt, const PotentialFn& phi){
   Kokkos::deep_copy(scratch_h_, scratch_);
   const Real dissipated = -(dke_p + scratch_h_(5));
 
-  //temperature: share of the dissipation, exchange with the gas, radiation (backward Euler)
-  //the gas side implicit too: C (T_g' - T_g) = (1 - f) D - h hA (T_g' - T'), C = M_eff c_v, eliminated:
-  //exchange coefficient hA C/(C + h hA) towards T_g + (1 - f) D/C
-  const Real A = 4.0*PI*p_.radius*p_.radius;
-  const Real mc = p_.mass*pp_.c_heat;
-  const Real hA = heat_exchange_coeff(kin, p_.radius, s, gamma_, pp_.accommodation)*A;
+  //temperature: f of the drag work, exchange with the gas, radiation (backward Euler)
+  //the gas side implicit too: C (T_g' - T_g) = (D - f W) - h hA (T_g' - T'), C = M_eff c_v, eliminated:
+  //exchange coefficient hA C/(C + h hA) towards T_g + (D - f W)/C
+  const Real A = 4.0*PI*q.radius*q.radius;
+  const Real mc = q.mass*pp_.c_heat;
+  const Real hA = heat_exchange_coeff(kin, q.radius, s, gamma_, pp_.accommodation)*A;
   const Real C = kin.R/(gamma_ - 1.0)/inv_gas_mass;
-  const Real d_gas = (1.0 - pp_.heat_fraction)*dissipated;
+  const Real work = h*F*s;
+  const Real d_gas = dissipated - pp_.heat_fraction*work;
   const Real hA_eff = inv_gas_mass > 0.0 ? hA*C/(C + h*hA) : hA;
   const Real T_ex = inv_gas_mass > 0.0 ? kin.T + d_gas/C : kin.T;
   const Real a_r = pp_.eps_rad*sigma_SB*A/mc;
-  const Real T_old = p_.T;
-  p_.T = implicit_temperature(T_old, T_ex, kin.T, pp_.heat_fraction*dissipated/mc, hA_eff/mc, a_r, h);
-  p_.T_max = std::max(p_.T_max, p_.T);
-  const Real T4 = p_.T*p_.T*p_.T*p_.T, Tg4 = kin.T*kin.T*kin.T*kin.T;
-  const Real q_exchange = h*hA_eff*(T_ex - p_.T);
+  const Real T_old = q.T;
+  q.T = implicit_temperature(T_old, T_ex, kin.T, pp_.heat_fraction*work/mc, hA_eff/mc, a_r, h);
+  q.T_max = std::max(q.T_max, q.T);
+  const Real T4 = q.T*q.T*q.T*q.T, Tg4 = kin.T*kin.T*kin.T*kin.T;
+  const Real q_exchange = h*hA_eff*(T_ex - q.T);
   const Real q_radiated = h*pp_.eps_rad*sigma_SB*A*(T4 - Tg4);
   const Real q_gas = d_gas - q_exchange;
 
@@ -281,68 +350,86 @@ void ParticleSystem::half_kick(Mesh& mesh, Real dt, const PotentialFn& phi){
     for(int k = 0; k < S.n; ++k) data(S.b[k], S.i[k], S.j[k], IEN) += S.w[k]*q_gas/S.vol[k];
   });
   Kokkos::fence();
-  led_.dissipated += dissipated;
-  led_.heat_to_gas += q_gas;
-  led_.radiated += q_radiated;
+  l.dissipated += dissipated;
+  l.drag_work += work;
+  l.heat_to_gas += q_gas;
+  l.radiated += q_radiated;
 }
 
 void ParticleSystem::first_half(Mesh& mesh, Real dt, const PotentialFn& phi){
   if(!active()) return;
-  half_kick(mesh, dt, phi);
-  if(!p_.active) return;
-  p_.x += p_.vx*dt;
-  p_.y += p_.vy*dt;
+  for(std::size_t k = 0; k < p_.size(); ++k) if(p_[k].active) half_kick(mesh, dt, phi, (int)k);
   const RegionSize& d = mesh.inputs().domain;
   const Real Lx = d.x1max - d.x1min, Ly = d.x2max - d.x2min;
-  if(mesh.inputs().periodic_x1) p_.x = d.x1min + std::fmod(std::fmod(p_.x - d.x1min, Lx) + Lx, Lx);
-  if(mesh.inputs().periodic_x2) p_.y = d.x2min + std::fmod(std::fmod(p_.y - d.x2min, Ly) + Ly, Ly);
-  if(p_.x < d.x1min || p_.x > d.x1max || p_.y < d.x2min || p_.y > d.x2max) p_.active = false;
+  for(Particle& q : p_){
+    if(!q.active) continue;
+    q.x += q.vx*dt;
+    q.y += q.vy*dt;
+    if(mesh.inputs().periodic_x1) q.x = d.x1min + std::fmod(std::fmod(q.x - d.x1min, Lx) + Lx, Lx);
+    if(mesh.inputs().periodic_x2) q.y = d.x2min + std::fmod(std::fmod(q.y - d.x2min, Ly) + Ly, Ly);
+    if(q.x < d.x1min || q.x > d.x1max || q.y < d.x2min || q.y > d.x2max) q.active = false;
+  }
 }
 
 void ParticleSystem::second_half(Mesh& mesh, Real dt, const PotentialFn& phi){
   if(!active()) return;
-  half_kick(mesh, dt, phi);
+  for(std::size_t k = 0; k < p_.size(); ++k) if(p_[k].active) half_kick(mesh, dt, phi, (int)k);
 }
 
 Real ParticleSystem::time_step(const Mesh& mesh) const {
   const Real inf = std::numeric_limits<Real>::infinity();
+  Real dt = inf;
   if(!active()) return inf;
-  const int b = find_particle_block(mesh, p_.x, p_.y);
-  for(const auto& bptr : mesh.blocks()){
-    if(bptr->slot_id != b) continue;
-    const Real rate = std::fabs(p_.vx)/bptr->dx1() + std::fabs(p_.vy)/bptr->dx2();
-    return rate > 0.0 ? pp_.cfl/rate : inf;
-  }
-  return inf;
+  for(const Particle& q : p_){
+    if(!q.active) continue;
+    const int b = find_particle_block(mesh, q.x, q.y);
+    for(const auto& bptr : mesh.blocks()){
+      if(bptr->slot_id != b) continue;
+      const Real rate = std::fabs(q.vx)/bptr->dx1() + std::fabs(q.vy)/bptr->dx2();
+      if(rate > 0.0) dt = std::min(dt, pp_.cfl/rate);
+    }
+  } 
+  return dt;
 }
 
 bool ParticleSystem::in_block(const MeshBlock& block, Real dt, int amr_interval) const {
   if(!active() || !pp_.refine) return false;
-  const Real mx = 2.0*block.dx1() + 1.5*std::fabs(p_.vx)*dt*amr_interval;
-  const Real my = 2.0*block.dx2() + 1.5*std::fabs(p_.vy)*dt*amr_interval;
-  return p_.x >= block.block_size.x1min - mx && p_.x <= block.block_size.x1max + mx &&
-         p_.y >= block.block_size.x2min - my && p_.y <= block.block_size.x2max + my;
+  for(const Particle& q : p_){
+    if(!q.active) continue;
+    const Real mx = 2.0*block.dx1() + 1.5*std::fabs(q.vx)*dt*amr_interval;
+    const Real my = 2.0*block.dx2() + 1.5*std::fabs(q.vy)*dt*amr_interval;
+    if(q.x >= block.block_size.x1min - mx && q.x <= block.block_size.x1max + mx &&
+       q.y >= block.block_size.x2min - my && q.y <= block.block_size.x2max + my) return true;
+  }
+  return false;
 }
 
 void ParticleSystem::open_output(const std::string& outdir){
   if(!pp_.on) return;
   bin_.open(outdir + "/particles.bin", std::ios::binary);
   hst_.open(outdir + "/particle.hst");
-  if(!bin_ || !hst_) throw std::runtime_error("Cannot open particle output files in " + outdir);
-  hst_ << "# t step x y vx vy T active Ekin Eheat dissipated heat_to_gas radiated"
-          " gas_mass gas_mx gas_my gas_E rho_p u_p v_p p_p\n";
+  bud_.open(outdir + "/particles_budget.hst");
+  if(!bin_ || !hst_ || !bud_) throw std::runtime_error("Cannot open particle output files in " + outdir);
+  hst_ << "# t step id x y vx vy T active T_max Ekin Eheat dissipated drag_work heat_to_gas radiated"
+          " rho_p u_p v_p p_p\n";
   hst_ << std::setprecision(17) << std::scientific;
+  bud_ << "# t step n_active gas_mass gas_mx gas_my gas_E sum_px sum_py sum_Ekin sum_Eheat sum_dissipated"
+          " sum_heat_to_gas sum_radiated\n";
+  bud_ << std::setprecision(17) << std::scientific;
 }
 
-//particles.bin per snapshot: t, count, then x y vx vy mass radius T active T_max per particle (doubles)
+//particles.bin per snapshot: t, count, then id x y vx vy mass radius T active T_max per particle (doubles)
 void ParticleSystem::write_frame(Real t){
   if(!pp_.on) return;
   const double tt = t;
-  const uint64_t n = 1;
-  const double rec[9] = {p_.x, p_.y, p_.vx, p_.vy, p_.mass, p_.radius, p_.T, p_.active ? 1.0 : 0.0, p_.T_max};
+  const uint64_t n = p_.size();
   bin_.write(reinterpret_cast<const char*>(&tt), sizeof(double));
   bin_.write(reinterpret_cast<const char*>(&n), sizeof(uint64_t));
-  bin_.write(reinterpret_cast<const char*>(rec), sizeof(rec));
+  for(const Particle& q : p_){
+    const double rec[10] = {(double)q.id, q.x, q.y, q.vx, q.vy, q.mass, q.radius, q.T, q.active ? 1.0 : 0.0,
+                            q.T_max};
+    bin_.write(reinterpret_cast<const char*>(rec), sizeof(rec));
+  }
   bin_.flush();
 }
 
@@ -360,23 +447,48 @@ void ParticleSystem::record(Mesh& mesh, Real t, int step, bool force){
       Kokkos::MDRangePolicy<Kokkos::Rank<3>>({0, ng, ng}, {mesh.num_active_blocks(), ie, je}),
       KOKKOS_LAMBDA(int b, int i, int j, Real& sum){ sum += data(b, i, j, var)*dx1(b)*dx2(b); }, tot[k]);
   }
-  GasAtParticle g;
-  Real inv_m = 0.0;
-  CICStencil S;
-  if(!(p_.active && gas_at(mesh, p_.x, p_.y, g, inv_m, S))) g = GasAtParticle{};
-  const Real ekin = 0.5*p_.mass*(p_.vx*p_.vx + p_.vy*p_.vy);
-  const Real eheat = p_.mass*pp_.c_heat*p_.T;
-  hst_ << t << " " << step << " " << p_.x << " " << p_.y << " " << p_.vx << " " << p_.vy << " " << p_.T << " "
-       << (p_.active ? 1 : 0) << " " << ekin << " " << eheat << " " << led_.dissipated << " " << led_.heat_to_gas
-       << " " << led_.radiated << " " << tot[0] << " " << tot[1] << " " << tot[2] << " " << tot[3] << " "
-       << g.rho << " " << g.u << " " << g.v << " " << g.p << "\n";
+  double sum[7] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+  int n_active = 0;
+  for(std::size_t k = 0; k < p_.size(); ++k){
+    const Particle& q = p_[k];
+    const ParticleLedger& l = led_[k];
+    const Real ekin = 0.5*q.mass*(q.vx*q.vx + q.vy*q.vy);
+    const Real eheat = q.mass*pp_.c_heat*q.T;
+    const double add[7] = {q.mass*q.vx, q.mass*q.vy, ekin, eheat, l.dissipated, l.heat_to_gas, l.radiated};
+    for(int i = 0; i < 7; ++i) sum[i] += add[i];
+    n_active += q.active ? 1 : 0;
+    if(!hst_on_[k]) continue;
+    GasAtParticle g;
+    Real inv_m = 0.0;
+    CICStencil S;
+    if(!(q.active && gas_at(mesh, q.x, q.y, g, inv_m, S))) g = GasAtParticle{};
+    hst_ << t << " " << step << " " << q.id << " " << q.x << " " << q.y << " " << q.vx << " " << q.vy << " "
+         << q.T << " " << (q.active ? 1 : 0) << " " << q.T_max << " " << ekin << " " << eheat << " "
+         << l.dissipated << " " << l.drag_work << " " << l.heat_to_gas << " " << l.radiated << " " << g.rho
+         << " " << g.u << " " << g.v << " " << g.p << "\n";
+  }
+  bud_ << t << " " << step << " " << n_active << " " << tot[0] << " " << tot[1] << " " << tot[2] << " " << tot[3];
+  for(int i = 0; i < 7; ++i) bud_ << " " << sum[i];
+  bud_ << "\n";
   hst_.flush();
+  bud_.flush();
 }
 
 void ParticleSystem::report(std::ostream& os) const {
   if(!pp_.on) return;
-  os << "  Particle: " << (p_.active ? "active" : "inactive") << ", T = " << p_.T << " K, T_max = " << p_.T_max
-     << " K" << (p_.T_max >= pp_.T_melt ? " (reached particle_T_melt)" : "") << "\n";
-  os << "  Particle drag dissipation = " << led_.dissipated << " erg, to the gas = " << led_.heat_to_gas
-     << " erg, radiated = " << led_.radiated << " erg\n";
+  int n_active = 0, n_melt = 0, hottest = -1;
+  Real T_max = 0.0;
+  ParticleLedger tot;
+  for(std::size_t k = 0; k < p_.size(); ++k){
+    n_active += p_[k].active ? 1 : 0;
+    n_melt += p_[k].T_max >= pp_.T_melt ? 1 : 0;
+    if(p_[k].T_max > T_max){ T_max = p_[k].T_max; hottest = p_[k].id; }
+    tot.dissipated += led_[k].dissipated;
+    tot.heat_to_gas += led_[k].heat_to_gas;
+    tot.radiated += led_[k].radiated;
+  }
+  os << "  Particles: " << p_.size() << ", active " << n_active << ", highest T_max = " << T_max << " K (id "
+     << hottest << "), reached particle_T_melt: " << n_melt << "\n";
+  os << "  Particle drag dissipation = " << tot.dissipated << " erg, to the gas = " << tot.heat_to_gas
+     << " erg, radiated = " << tot.radiated << " erg\n";
 }

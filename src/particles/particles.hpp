@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <fstream>
 #include <string>
+#include <vector>
 #include <Kokkos_Core.hpp>
+
 #include "core/hydro_config.hpp"
 #include "mesh/mesh.hpp"
 #include "io/hydro_io.hpp"
@@ -26,14 +28,20 @@
    else the continuum C_D(Re) of Weidenschilling (1977, MNRAS 180, 57): 24/Re, 24 Re^-0.6, 0.44;
    lambda = 1/(sqrt(2) n pi d^2), mu_visc = rho v_th lambda/2 (continuous at the switch in the linear limit).
  Energy (conserved apart from radiation):
-   the drag dissipation D = -(dKE_particle + dKE_gas) of a kick is split: particle_heat_fraction to the particle,
-   the rest to the gas thermal energy; heat exchange h_ex A (T_gas - T_p) with the free-molecular
-   coefficient (Kennard) and the continuum Nusselt number (Ranz & Marshall 1952) joined by Sherman's (1963)
-   interpolation, implicit on both sides (the stencil's gas has the heat capacity C = M_eff c_v, as for the
-   momentum) and deposited through the stencil; radiation eps sigma A (T_p^4 - T_gas^4) leaves.
-   The literature for chondrule heating in shocks: Hood & Horanyi (1991), Desch & Connolly (2002).
+   the particle gets particle_heat_fraction of the drag work h K |w'|^2 of a kick, the gas thermal energy the
+   rest of the kinetic energy the kick removed, D = -(dKE_particle + dKE_gas) (D also holds the kick's numerical
+   damping and the redistribution of momentum among stencil cells moving at different speeds)
+   heat exchange h_ex A (T_gas - T_p) with the free-molecular coefficient (Kennard) and
+   the continuum Nusselt number (Ranz & Marshall 1952) joined by Sherman's (1963) interpolation,
+   implicit on both sides (the stencil's gas has the heat capacity C = M_eff c_v, as for the momentum)
+   and deposited through the stencil; radiation eps sigma A (T_p^4 - T_gas^4) leaves.
+   The literature I used for chondrule heating in shocks: Hood & Horanyi (1991), Desch & Connolly (2002).
 
  TODO: REVISIT DRAG LAW
+       ID SOLUTION BETTER ALTERNATIVE??
+
+ An issue I found in the earlier versions was that if 2 particles were in the same cells the energy showed unnatural behaviour
+ Hence the drag work addition
 */
 
 
@@ -44,7 +52,8 @@ namespace particle_const {
   inline constexpr Real sigma_SB = 5.670374e-5; //Stefan-Boltzmann
 }
 
-struct Particle { //positions, velocities, mass, radus, temperature, active (means particle exists) and max temperature
+struct Particle { //id, positions, velocities, mass, radus, temperature, active (means particle exists) and max temperature
+  int id = 0; //every particle has an id so they can be followed in postprocessing
   Real x = 0.0, y = 0.0, vx = 0.0, vy = 0.0;
   Real mass = 0.0, radius = 0.0, T = 0.0;
   bool active = true;
@@ -53,14 +62,16 @@ struct Particle { //positions, velocities, mass, radus, temperature, active (mea
 
 //cumulative energy flows, for the budget (erg)
 struct ParticleLedger {
-  double dissipated = 0.0;
+  double dissipated = 0.0; //kinetic energy the kicks removed (drag work + kick damping + stencil redistribution)
+  double drag_work = 0.0;  //h K |w'|^2 of the kicks, the physical drag power: the particle's heat is f of it
   double heat_to_gas = 0.0;
   double radiated = 0.0;
 };
 
 struct ParticleParams {
   bool on = false;
-  Particle init;
+  std::vector<Particle> init; //sorted by id: the kick order
+  std::vector<int> hst_ids;   //particle.hst lines for these ids (empty: all) TODO: REVISIT write-out for better alternative?
   Real mu = 2.3;
   Real diameter = 2.89e-8;
   int drag = 0; //0 auto, 1 epstein, 2 none
@@ -76,6 +87,7 @@ struct ParticleParams {
 };
 
 //reads the particle* keys (only with "particles 1")
+//one particle from particle_x ... (id 0), or particle_file with one particle per line: id x y vx vy mass radius T (# comments)
 ParticleParams ReadParticleParams(const SimParams& par);
 
 struct GasAtParticle {
@@ -200,37 +212,42 @@ Real implicit_temperature(Real T, Real T_ex, Real T_rad, Real dT_heat, Real a_c,
 
 
 /*
- One particle on the host; the gas is read and written through 1-thread device kernels.
- TODO: particles in more numbers (and the order of their kicks) come later.
+ Particles on the host
+ the gas is read and written through 1-thread device kernels.
+ Several particles kick one after another in ascending id: each sees the gas the ones before it pushed,
+ so every implicit kick stays exact and stable however many share cells (deterministic, also on the GPU).
+ The loop over particles is the place for a simultaneous variant 
+ (all kicks against one gas state, deposits summed with atomics) if populations ever need it.
 */
 class ParticleSystem{
 public:
   ParticleSystem(const ParticleParams& pp, Real gamma, bool dual, Real dual_eta1, bool dual_select_energy);
 
   bool on() const { return pp_.on; }
-  bool active() const { return pp_.on && p_.active; }
-  const Particle& particle() const { return p_; }
-  const ParticleLedger& ledger() const { return led_; }
+  bool active() const;
+  const std::vector<Particle>& particles() const { return p_; }
+  const std::vector<ParticleLedger>& ledgers() const { return led_; }
 
-  //half kick with the gas now, deposit; the first one also drifts the particle over dt
+  //half kicks with the gas now, deposits, in id order; the first one also drifts the particles over dt
   void first_half(Mesh& mesh, Real dt, const PotentialFn& phi);
   void second_half(Mesh& mesh, Real dt, const PotentialFn& phi);
 
-  //largest dt with |v| dt <= cfl dx in the particle's block (inf if inactive)
+  //largest dt with |v| dt <= cfl dx in every particle's block (inf if none is active)
   Real time_step(const Mesh& mesh) const;
 
-  //refinement override: the block holds the particle (margin 2 cells + travel until the next regrid)
+  //refinement override: the block holds a particle (margin 2 cells + travel until the next regrid)
   bool in_block(const MeshBlock& block, Real dt, int amr_interval) const;
 
-  //particles.bin (one record per snapshot) and particle.hst (every hst_interval steps)
+  //particles.bin (all particles per snapshot), particle.hst (the particle_hst_ids, every
+  //particle_hst_interval steps) and particles_budget.hst (gas totals and summed particle energies)
   void open_output(const std::string& outdir);
   void write_frame(Real t);
   void record(Mesh& mesh, Real t, int step, bool force = false);
   void report(std::ostream& os) const;
 
-  //one implicit half kick of length dt/2 with its deposit and the temperature step (public: nvcc does not
-  //allow device lambdas in private member functions)
-  void half_kick(Mesh& mesh, Real dt, const PotentialFn& phi);
+  //one implicit half kick of particle k, length dt/2, with its deposit and the temperature step
+  //(public: nvcc does not allow device lambdas in private member functions)
+  void half_kick(Mesh& mesh, Real dt, const PotentialFn& phi, int k);
 
   //gas at (x, y) through the CIC stencil (mass, mass-weighted velocity, pressure as the hydro uses it),
   //1/M_eff of the stencil's gas and the stencil with its deposit volumes; false outside the mesh
@@ -242,14 +259,15 @@ private:
   bool dual_;
   Real eta1_;
   bool sel_e_;
-  Particle p_;
-  ParticleLedger led_;
-  std::ofstream bin_, hst_;
+  std::vector<Particle> p_;
+  std::vector<ParticleLedger> led_;
+  std::vector<bool> hst_on_;
+  std::ofstream bin_, hst_, bud_;
   Kokkos::View<Real[8], MemorySpace> scratch_{"particle_scratch"};
   Kokkos::View<Real[8], MemorySpace>::host_mirror_type scratch_h_ = Kokkos::create_mirror_view(scratch_);
 
   bool stencil(const Mesh& mesh, Real x, Real y, CICStencil& S) const;
-  void gravity(const Mesh& mesh, const PotentialFn& phi, Real& gx, Real& gy) const;
+  void gravity(const Mesh& mesh, const PotentialFn& phi, const Particle& p, Real& gx, Real& gy) const;
 };
 
 //the leaf block containing (x, y), -1 if none
