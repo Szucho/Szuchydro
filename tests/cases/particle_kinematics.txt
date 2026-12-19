@@ -1,0 +1,37 @@
+# Drag off: free fall in uniform gravity (exact with kick-drift-kick) above a well-balanced isothermal
+# atmosphere; the variant oscillates in a harmonic potential (second order, bounded energy).
+gas_profile atmosphere
+atm_axis y
+atm_potential uniform
+atm_g 5.383e4
+atm_T0 5.383303943566e+09
+gas_rho0 1e-9
+well_balanced 1
+xmin 0.0
+xmax 1e5
+ymin 0.0
+ymax 1e5
+Nx 32
+Ny 32
+nx1_block 16
+nx2_block 16
+gamma 1.4
+cfl 0.4
+t0 0.0
+Nt 1
+bc_left Periodic
+bc_right Periodic
+bc_bottom Hydrostatic
+bc_top Hydrostatic
+use_amr 0
+particles 1
+particle_drag none
+particle_depth 3125.0
+particle_x 5.03e4
+particle_y 9.0e4
+particle_mass 1.2566370614e-5
+particle_radius 0.01
+particle_T 150.0
+tf 1.5
+n_frames 3
+outdir particle_kinematics_out

@@ -39,7 +39,7 @@ option(SZ_NATIVE "Optimize for the CPU of build machine (-march=native)" ON)
 check_cxx_compiler_flag("-march=native" COMPILER_SUPPORTS_MARCH_NATIVE)
 
 #one library per folder in src/, in dependency order (each folder has its own CMakeLists.txt):
-#  core <- hydro <- mesh <- solver, bvals, physics <- io <- pgen <- szuchydro (main.cpp)
+#  core <- hydro <- mesh <- solver, bvals, physics <- io <- pgen, particles <- szuchydro (main.cpp)
 add_subdirectory(src/core)
 add_subdirectory(src/hydro)
 add_subdirectory(src/mesh)
@@ -48,9 +48,14 @@ add_subdirectory(src/bvals)
 add_subdirectory(src/physics)
 add_subdirectory(src/io)
 add_subdirectory(src/pgen)
+add_subdirectory(src/particles)
 
 
 #Link Kokkos library
 add_executable(szuchydro src/main.cpp)
-target_link_libraries(szuchydro PRIVATE szuchydro_pgen szuchydro_solver
+target_link_libraries(szuchydro PRIVATE szuchydro_pgen szuchydro_particles szuchydro_solver
                       szuchydro_io szuchydro_bvals szuchydro_physics szuchydro_mesh)
+
+#unit checks of the particle module (tests/run_tests.py runs it as "particle_unit", next to szuchydro)
+add_executable(particle_unit tests/unit/particle_unit.cpp)
+target_link_libraries(particle_unit PRIVATE szuchydro_particles szuchydro_solver szuchydro_io szuchydro_mesh)

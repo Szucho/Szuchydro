@@ -40,6 +40,10 @@ Physics problems checks:
                                     insulating walls, convergence, conservation, refinement, well-balancing
     kol_*               Kolmogorov flow: laminar transient and steady state, momentum, cooling, heating,
                         instability, reproducibility, drag guard, energy budget, laminar u(a) scaling
+    particle_*          Lagrangian particle (port of Sedimentation): unit checks (drag law, root solve, heat
+                        exchange, CIC across levels), kinematics, stopping (Epstein, Stokes), terminal speed in a
+                        wb atmosphere, energy and momentum budgets, temperature, AMR, dual energy, stiff
+                        two-way coupling, escape
     hist_*              history output (history.hst): conservation, agreement with snapshots,
                         interval independence, kinetic-energy budgets (viscous, pressure work, Kolmogorov)
     sts_*               RKL2 super-time-stepping (diffusion_integrator rkl2): decay rates, time order,
@@ -2007,6 +2011,324 @@ def test_wb_harmonic_axes(exe, workdir):
     return res
 
 
+PARTICLE_KB, PARTICLE_MP = 1.380649e-16, 1.672622e-24
+
+
+def read_particle_hst(outdir):
+    """particle.hst: column names from the '#' header, data as a dict of arrays."""
+    path = os.path.join(outdir, "particle.hst")
+    with open(path) as f:
+        names = f.readline()[1:].split()
+    data = np.atleast_2d(np.loadtxt(path))
+    return {n: data[:, k] for k, n in enumerate(names)}
+
+
+def read_particles_bin(outdir):
+    """particles.bin: per snapshot (t, array (n, 9): x y vx vy mass radius T active T_max)."""
+    out = []
+    with open(os.path.join(outdir, "particles.bin"), "rb") as f:
+        while True:
+            h = f.read(16)
+            if len(h) < 16:
+                break
+            t, n = struct.unpack("<dQ", h)
+            out.append((t, np.frombuffer(f.read(72*n), dtype="<f8").reshape(n, 9)))
+    return out
+
+
+def particle_gas(rho, p, mu = 2.3, d = 2.89e-8, gamma = 1.4):
+    """kinetic gas properties as the particle module defines them (cgs)"""
+    vth = np.sqrt(8.0*p/(np.pi*rho))
+    lam = 1.0/(np.sqrt(2.0)*rho/(mu*PARTICLE_MP)*np.pi*d*d)
+    mu_visc = 0.5*rho*vth*lam
+    cv = PARTICLE_KB/(mu*PARTICLE_MP)/(gamma - 1.0)
+    T = mu*PARTICLE_MP*p/(rho*PARTICLE_KB)
+    return vth, lam, mu_visc, cv, T
+
+
+def particle_heat_coeff(rho, p, a, gamma = 1.4):
+    """heat exchange at rest: free-molecular (Kennard) and Nu = 2 continuum joined by Sherman's interpolation"""
+    vth, lam, mu_visc, cv, T = particle_gas(rho, p)
+    h_fm = rho*vth*(gamma + 1.0)*cv/8.0
+    h_c = 0.25*(9.0*gamma - 5.0)*mu_visc*cv/a
+    return h_fm*h_c/(h_fm + h_c)
+
+
+def test_particle(exe, name, workdir):
+    """The particle tests (port of Sedimentation, M3-P1)."""
+    res = Result(name)
+    res.runtime, res.outdir = 0.0, None
+
+    def run(case, extra):
+        code, log, dt, outdir = run_variant(exe, case, extra, workdir) if extra else run_case(exe, case, workdir)
+        res.runtime += dt
+        if code != 0:
+            res.check(f"exit code ({case} {' '.join(extra)})", code, False, "= 0")
+            res.log_tail = "\n".join(log.replace("\r", "\n").splitlines()[-15:])
+            return None
+        return outdir
+
+    if name == "particle_unit":
+        unit = os.path.join(os.path.dirname(os.path.abspath(exe)), "particle_unit")
+        if not os.path.exists(unit):
+            res.check("particle_unit next to the executable", 0, False, "exists")
+            return res
+        t0 = time.time()
+        r = subprocess.run([unit], cwd=workdir, capture_output=True, text=True, timeout=TIMEOUT_S)
+        res.runtime += time.time() - t0
+        lines = [l.split() for l in r.stdout.splitlines() if l.startswith("CHECK ")]
+        for l in lines:
+            res.check(l[1], float(l[2]), l[4] == "PASS", l[3])
+        res.check("number of unit checks", len(lines), len(lines) >= 40, ">= 40")
+        res.check("unit exit code", r.returncode, r.returncode == 0, "= 0")
+        return res
+
+    if name == "particle_off":
+        a = run("sod_uniform", [])
+        b = run("sod_uniform", ["particles 0"])
+        if a is None or b is None:
+            return res
+        fa, fb = read_frames(os.path.join(a, "grid.bin")), read_frames(os.path.join(b, "grid.bin"))
+        same = len(fa) == len(fb) and all(np.array_equal(x, y) for f, g in zip(fa, fb) for x, y in zip(f[2], g[2]))
+        res.check("particles 0 bit-identical to no particle keys", int(same), same, "= 1")
+        res.check("no particle output without particles", int(os.path.exists(os.path.join(b, "particle.hst"))),
+                  not os.path.exists(os.path.join(b, "particle.hst")), "= 0")
+        return res
+
+    if name == "particle_kinematics":
+        out = run(name, [])
+        if out is None:
+            return res
+        h = read_particle_hst(out)
+        g = 5.383e4
+        ey = float(np.max(np.abs(h["y"] - (9.0e4 - 0.5*g*h["t"]**2))))/9.0e4
+        ev = float(np.max(np.abs(h["vy"] + g*h["t"])))/(g*h["t"][-1])
+        res.check("free fall y(t) = y0 - g t^2/2 (relative)", ey, ey < 1e-10, "< 1e-10")
+        res.check("free fall v(t) = -g t (relative)", ev, ev < 1e-10, "< 1e-10")
+        res.check("no sideways motion |x - x0|", float(np.max(np.abs(h["x"] - 5.03e4))),
+                  np.max(np.abs(h["x"] - 5.03e4)) == 0.0, "= 0")
+        om, y0 = 2.93, 3.0e4
+        harm = ["atm_potential harmonic", "atm_omega 2.93", "ymin -5e4", "ymax 5e4", "particle_y 3e4", "tf 4.3"]
+        errs = []
+        for cfl in ("0.4", "0.2"):
+            out = run(name, harm + [f"cfl {cfl}"])
+            if out is None:
+                return res
+            h = read_particle_hst(out)
+            errs.append(float(np.max(np.abs(h["y"] - y0*np.cos(om*h["t"]))))/y0)
+            e = 0.5*h["vy"]**2 + 0.5*om*om*h["y"]**2
+            de = float(np.max(np.abs(e/e[0] - 1.0)))
+            res.check(f"harmonic: energy bounded (cfl {cfl})", de, de < 1e-3, "< 1e-3")
+        res.check("harmonic: max |y - y0 cos(wt)|/y0 (cfl 0.4)", errs[0], errs[0] < 1e-3, "< 1e-3")
+        order = float(np.log2(errs[0]/errs[1]))
+        res.check("harmonic: order of the kick-drift-kick", order, order > 1.8, "> 1.8")
+        return res
+
+    if name == "particle_stopping":
+        m, a = 1.2566370614e-5, 0.01
+        for tag, extra, regime, depth in (("Epstein", [], "epstein", 3.125e5),
+                                   ("Stokes", ["gas_rho0 1e-6", f"gas_p0 {1e-6*5383303943.566242:.12e}",
+                                               "xmax 1e5", "ymax 1e5", "particle_x 5.1e4", "particle_y 4.9e4",
+                                               "particle_depth 3125", "tf 4.4"], "stokes", 3125.0)):
+            errs = []
+            for cfl in ("0.4", "0.2"):
+                out = run(name, extra + [f"cfl {cfl}"])
+                if out is None:
+                    return res
+                h = read_particle_hst(out)
+                vth, lam, mu_visc, cv, T = particle_gas(h["rho_p"][0], h["p_p"][0])
+                K = 4.0*np.pi/3.0*h["rho_p"][0]*a*a*vth if regime == "epstein" else 6.0*np.pi*mu_visc*a
+                v = np.hypot(h["vx"], h["vy"])
+                errs.append(abs(v[-1]/v[0]/np.exp(-h["t"][-1]*K/m) - 1.0))
+                if cfl == "0.4":
+                    res.check(f"{tag}: regime (a/lambda {a/lam:.3g})", a/lam, (a < 2.25*lam) == (regime == "epstein"),
+                              "< 2.25" if regime == "epstein" else "> 2.25")
+                    res.check(f"{tag}: decayed e-folds", float(h["t"][-1]*K/m), h["t"][-1]*K/m > 3.0, "> 3")
+                    P = m*h["vx"] + depth*h["gas_mx"]
+                    dp = float(np.max(np.abs(P - P[0])))/(m*h["vx"][0])
+                    res.check(f"{tag}: momentum particle + gas (relative)", dp, dp < 1e-12, "< 1e-12")
+                    dd = float(np.max(np.abs(h["vy"]/h["vx"] - 0.5)))
+                    res.check(f"{tag}: direction kept (vy/vx - 1/2)", dd, dd < 1e-10, "< 1e-10")
+            res.check(f"{tag}: v/v0 vs exp(-t/t_s) (cfl 0.4, relative)", errs[0], errs[0] < 1e-2, "< 1e-2")
+            order = float(np.log2(errs[0]/errs[1]))
+            res.check(f"{tag}: order in time (backward-Euler kicks)", order, order > 0.9, "> 0.9")
+        return res
+
+    if name == "particle_terminal":
+        out = run(name, [])
+        if out is None:
+            return res
+        h = read_particle_hst(out)
+        m, a = 1.2566370614e-5, 0.01
+        rho, p = h["rho_p"], h["p_p"]
+        w = np.abs(h["vy"] - h["v_p"])
+        vt = m*1.0/(np.pi*a*a*np.sqrt(rho**2*w**2 + 128.0/(9.0*np.pi)*rho*p))
+        ts = m/(4.0*np.pi/3.0*rho[0]*a*a*particle_gas(rho[0], p[0])[0])
+        sel = h["t"] > 10.0*ts
+        e = float(np.max(np.abs(w[sel]/vt[sel] - 1.0)))
+        res.check("samples after 10 t_s", int(np.sum(sel)), np.sum(sel) > 100, "> 100")
+        res.check("settling speed vs g t_s(rho) (relative)", e, e < 1e-3, "< 1e-3")
+        frame = read_frames(os.path.join(out, "grid.bin"))[-1]
+        x, y, Q = stitch(frame)
+        r_, u, v, pr = primitives(Q, 1.4)
+        X, Y = np.meshgrid(x, y, indexing="ij")
+        far = np.hypot(X - h["x"][-1], Y - h["y"][-1]) > 5.0*(1e7/32)
+        mach = float(np.max(np.hypot(u, v)[far]/np.sqrt(1.4*pr[far]/r_[far])))
+        res.check("atmosphere at rest away from the particle (Mach)", mach, mach < 1e-12, "< 1e-12")
+        return res
+
+    if name == "particle_energy":
+        depth, m = 312.5, 1.2566370614e-2
+        for tag, extra in (("no radiation", []), ("radiation", ["particle_eps_rad 0.8"])):
+            out = run(name, extra)
+            if out is None:
+                return res
+            h = read_particle_hst(out)
+            tot = depth*h["gas_E"] + h["Ekin"] + h["Eheat"] + h["radiated"]
+            de = float(np.max(np.abs(tot - tot[0])))/h["dissipated"][-1]
+            res.check(f"gas E + particle E_kin + m c T + radiated ({tag}, rel. to dissipation)", de, de < 1e-6, "< 1e-6")
+            frac = float(h["dissipated"][-1]/h["Ekin"][0])
+            res.check(f"dissipated / initial E_kin ({tag})", frac, frac > 0.1, "> 0.1")
+            for k, v in (("x", "vx"), ("y", "vy")):
+                P = m*h[v] + depth*h["gas_m" + k]
+                dp = float(np.max(np.abs(P - P[0])))/(m*h["vx"][0])
+                res.check(f"momentum {k} particle + gas ({tag})", dp, dp < 1e-12, "< 1e-12")
+            share = float((h["Eheat"][-1] - h["Eheat"][0] + h["radiated"][-1])/h["dissipated"][-1])
+            if tag == "no radiation":
+                res.check("particle share of the heat (0.5 of D, plus exchange)", share, 0.3 < share < 0.7, "in (0.3, 0.7)")
+            else:
+                res.check("radiated energy", float(h["radiated"][-1]), h["radiated"][-1] > 0.0, "> 0")
+            dm = float(abs(h["gas_mass"][-1]/h["gas_mass"][0] - 1.0))
+            res.check(f"gas mass ({tag})", dm, dm < 1e-14, "< 1e-14")
+        return res
+
+    if name == "particle_temperature":
+        m, a = 1.2566370614e-5, 0.01
+        for tag, extra in (("exchange", []), ("exchange + radiation", ["particle_eps_rad 0.8"])):
+            out = run(name, extra)
+            if out is None:
+                return res
+            h = read_particle_hst(out)
+            rho, p = h["rho_p"][0], h["p_p"][0]
+            Tg = particle_gas(rho, p)[4]
+            a_c = particle_heat_coeff(rho, p, a)*4.0*np.pi*a*a/(m*8e6)
+            a_r = (0.8 if extra else 0.0)*5.670374e-5*4.0*np.pi*a*a/(m*8e6)
+            #exact solution of dT/dt = -a_c (T - Tg) - a_r (T^4 - Tg^4), RK4 with small steps
+            T, t, tt, Te = 300.0, 0.0, h["t"], []
+            for tk in tt:
+                n = max(1, int((tk - t)/0.01))
+                hh = (tk - t)/n
+                f = lambda T: -a_c*(T - Tg) - a_r*(T**4 - Tg**4)
+                for _ in range(n):
+                    k1 = f(T); k2 = f(T + 0.5*hh*k1); k3 = f(T + 0.5*hh*k2); k4 = f(T + hh*k3)
+                    T += hh*(k1 + 2*k2 + 2*k3 + k4)/6.0
+                t = tk
+                Te.append(T)
+            Te = np.array(Te)
+            e = float(np.max(np.abs(h["T"] - Te)))/(300.0 - Tg)
+            res.check(f"T(t) vs exact ({tag}, relative to T0 - Tg)", e, e < 5e-3, "< 5e-3")
+            if not extra:
+                left = float((h["T"][-1] - Tg)/(300.0 - Tg))
+                res.check("relaxed by > 1 e-fold", left, left < 0.2, "< 0.2")
+        return res
+
+    if name == "particle_amr":
+        out = run(name, [])
+        ref = run(name, ["use_amr 0", "Nx 128", "Ny 128"])
+        if out is None or ref is None:
+            return res
+        a, b = read_particle_hst(out), read_particle_hst(ref)
+        m, depth = 1.2566370614e4, 3.125e5
+        dv = float(abs(a["vx"][-1]/b["vx"][-1] - 1.0))
+        dx = float(np.hypot(a["x"][-1] - b["x"][-1], a["y"][-1] - b["y"][-1]))/1e7
+        res.check("final velocity vs uniform 128^2 (relative)", dv, dv < 1e-9, "< 1e-9")
+        res.check("final position vs uniform 128^2 (/L)", dx, dx < 1e-9, "< 1e-9")
+        dp = abs(m*(a["vx"][-1] - a["vx"][0]))
+        for k, v in (("x", "vx"), ("y", "vy")):
+            P = m*a[v] + depth*a["gas_m" + k]
+            e = float(np.max(np.abs(P - P[0])))/dp
+            res.check(f"momentum {k} with AMR (relative to the particle's change)", e, e < 1e-7, "< 1e-7")
+        frames = read_frames(os.path.join(out, "grid.bin"))
+        parts = read_particles_bin(out)
+        res.check("snapshots in grid.bin and particles.bin", len(parts), len(parts) == len(frames), f"= {len(frames)}")
+        worst = 2
+        for f, (t, rec) in list(zip(frames, parts))[1:]:
+            x, y = rec[0, 0], rec[0, 1]
+            lv = [bk[0] for bk in f[1] if bk[3] <= x < bk[4] and bk[5] <= y < bk[6]]
+            worst = min([worst] + lv)
+        res.check("level of the particle's block (after the first regrid)", worst, worst == 2, "= 2")
+        far = min(bk[0] for bk in frames[-1][1])
+        res.check("coarse blocks away from the particle", far, far == 0, "= 0")
+        return res
+
+    if name == "particle_dual":
+        out = run(name, [])
+        plain = run(name, ["dual_energy 0"])
+        if out is None or plain is None:
+            return res
+        fr = read_frames(os.path.join(out, "grid.bin"))
+        ex = read_extra(out, fr)
+        worst = 0.0
+        for arr, e in zip(fr[-1][2], ex[-1]):
+            rho = arr[:, :, 0]
+            pE = 0.4*(arr[:, :, 3] - 0.5*(arr[:, :, 1]**2 + arr[:, :, 2]**2)/rho)
+            worst = max(worst, float(np.max(np.abs(e[:, :, 0]*rho**0.4/pE - 1.0))))
+        res.check("rho K vs E (resyncs off, heat deposited)", worst, worst < 1e-8, "< 1e-8")
+        a, b = read_particle_hst(out), read_particle_hst(plain)
+        dT = float(abs(a["T"][-1]/b["T"][-1] - 1.0))
+        res.check("particle T with and without dual energy (relative)", dT, dT < 1e-7, "< 1e-7")
+        heat = float(a["heat_to_gas"][-1])
+        res.check("heat given to the gas (erg)", heat, heat > 1e6, "> 1e6")
+        return res
+
+    if name == "particle_stiff":
+        m, a, depth = 2.4543692606e-02, 0.125, 0.03125
+        for tag, extra in (("T_p = T_gas", []), ("hot grain", ["particle_T 1500.0"])):
+            out = run(name, extra)
+            if out is None:
+                return res
+            h = read_particle_hst(out)
+            rho, p = h["rho_p"][0], h["p_p"][0]
+            K = 4.0*np.pi/3.0*rho*a*a*particle_gas(rho, p)[0]
+            stiff = float(0.5*h["t"][1]*K/(rho*depth**3))
+            res.check(f"stiffness h K/(rho dx^3) ({tag})", stiff, stiff > 4.0, "> 4")
+            w = np.hypot(h["vx"] - h["u_p"], h["vy"] - h["v_p"])/np.hypot(h["vx"][0], h["vy"][0])
+            res.check(f"all finite ({tag})", int(np.all(np.isfinite(w))), np.all(np.isfinite(w)), "= 1")
+            if not extra:
+                res.check(f"relative speed after the first step /v0 ({tag})", float(np.max(w[1:])),
+                          np.max(w[1:]) < 0.2, "< 0.2")
+                res.check(f"relative speed at the end /v0 ({tag})", float(w[-1]), w[-1] < 0.01, "< 0.01")
+            else:
+                #the grain heats its little gas, which expands at about c: the exchange must not overshoot
+                #(compression and the gas share of the drag heat may lift the gas slightly above the grain)
+                Tg = particle_gas(h["rho_p"], h["p_p"])[4]
+                over = float(np.max(Tg/np.maximum(h["T"], 1.0) - 1.0))
+                res.check("gas T at the particle above the grain's (relative)", over, over < 1e-2, "< 1e-2")
+                heated = float(np.max(Tg)/Tg[0])
+                res.check("gas at the particle heated (max T / T0)", heated, heated > 2.0, "> 2")
+            tot = depth*h["gas_E"] + h["Ekin"] + h["Eheat"] + h["radiated"]
+            de = float(np.max(np.abs(tot - tot[0]))/h["Ekin"][0])
+            res.check(f"energy budget, relative to E_kin ({tag})", de, de < 1e-9, "< 1e-9")
+            P = m*h["vx"] + depth*h["gas_mx"]
+            dp = float(np.max(np.abs(P - P[0])))/(m*h["vx"][0])
+            res.check(f"momentum particle + gas ({tag})", dp, dp < 1e-12, "< 1e-12")
+            pmin = float(np.min(h["p_p"])/p)
+            res.check(f"gas pressure at the particle, min/initial ({tag})", pmin, pmin > 0.5, "> 0.5")
+        return res
+
+    if name == "particle_escape":
+        out = run(name, [])
+        if out is None:
+            return res
+        h = read_particle_hst(out)
+        res.check("active at the start", float(h["active"][0]), h["active"][0] == 1.0, "= 1")
+        res.check("inactive after leaving", float(h["active"][-1]), h["active"][-1] == 0.0, "= 0")
+        res.check("left through the right wall (x/xmax)", float(h["x"][-1]/1e7), h["x"][-1] > 1e7, "> 1")
+        res.check("run reached tf", float(h["t"][-1]), abs(h["t"][-1] - 60.0) < 1e-9, "= 60")
+        return res
+    raise ValueError(name)
+
+
 def test_case(exe, name, workdir):
     if name == "conv_advect":
         return test_convergence(exe, name, workdir,
@@ -2036,6 +2358,8 @@ def test_case(exe, name, workdir):
                 "sts_strang_order", "sts_sound_damping", "sts_walls", "sts_wb_rest",
                 "sts_integrators", "sts_drag_rate", "invalid_sts"):
         return test_sts(exe, name, workdir)
+    if name.startswith("particle_"):
+        return test_particle(exe, name, workdir)
     if name == "hist_interval_independent":
         return test_hist_interval_independent(exe, workdir)
     if name == "kol_instability":
@@ -2609,7 +2933,9 @@ ALL = ["sod_uniform", "sod_smr", "sod_amr", "sod_amr_level2",
        "scalar_contact", "invalid_scalar", "dual_cold_compress", "dual_conservation", "dual_eta0_identical",
        "dual_collide", "dual_streams", "dual_amr", "dual_wb_amr_pulse_far", "dual_wb_amr_pulse", "invalid_dual",
        "dual_block_consistency", "dual_cool_cold", "dual_cool_warm", "dual_cond_moving", "dual_visc_heating",
-       "dual_khi_shear", "dual_hooks", "dual_wb_cool"]
+       "dual_khi_shear", "dual_hooks", "dual_wb_cool", "particle_unit", "particle_off", "particle_kinematics",
+       "particle_stopping", "particle_terminal", "particle_energy", "particle_temperature", "particle_amr",
+       "particle_dual", "particle_stiff", "particle_escape", "invalid_particle_missing", "invalid_particle_drag"]
 
 
 def main():

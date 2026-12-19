@@ -30,6 +30,7 @@
 #include "solver/sts.hpp"
 #include "solver/cooling.hpp"
 #include "solver/dual_energy.hpp"
+#include "particles/particles.hpp"
 
 //CFL time step calculation (GPU/CPU parallel reduction)
 //DUAL: dual energy, the pressure of the
@@ -270,6 +271,10 @@ int main(int argc, char* argv[]){
     const View3D dual_offset = (dual.on && dual.eta1 > 0.0) ? dual_work.offset : View3D();
     const View3D dual_eused = (dual.on && dual.eta1 > 0.0) ? dual_work.eused : View3D();
 
+    //Lagrangian particle with two-way drag (src/particles/), split around everything else
+    ParticleSystem particles(ReadParticleParams(par), par.gamma, dual.on, dual.eta1, dual.select_energy);
+    particles.open_output(par.outdir);
+
     if(sts && !diff.active() && hooks.linear_drag <= 0.0)
       throw std::runtime_error("Parameter error: diffusion_integrator rkl2 needs viscosity, conduction or a problem drag");
 
@@ -437,6 +442,15 @@ int main(int argc, char* argv[]){
     Real t = t0;
     int n = 0;
 
+    //TODO: REVISIT: blocks holding the particle refine to amr_max_level and never derefine, on top of the
+    //run's own criterion (a constraint, not a criterion, so one amr_criterion per run still holds)
+    BlockCriterion run_refine_crit = [&](const MeshBlock& block, const View4D& d, const View3D& r){
+      return particles.in_block(block, dt, par.amr_interval) || amr_refine_crit(block, d, r);
+    };
+    BlockCriterion run_derefine_crit = [&](const MeshBlock& block, const View4D& d, const View3D& r){
+      return !particles.in_block(block, dt, par.amr_interval) && amr_derefine_crit(block, d, r);
+    };
+
     Real t_save = (tf - t0)/par.n_frames; 
     Real t_next_save = t0;
 
@@ -500,7 +514,7 @@ int main(int argc, char* argv[]){
           if(use_reference) reference.begin_regrid(mesh, potential.view()); //regrid with wb
           //either contrast based refinement if wb or the simple gradient refinement otherwise
           amr_time = t;
-          mesh.UpdateDynamicMesh(amr_refine_crit, amr_derefine_crit,
+          mesh.UpdateDynamicMesh(run_refine_crit, run_derefine_crit,
                                  par.amr_max_level, derefine_grad_threshold);
 
 
@@ -540,6 +554,7 @@ int main(int argc, char* argv[]){
 
         //history sample: after any regrid and its ghost exchange, the state writeFrame saves
         if(history.active()) history.record(mesh, t, n%history.interval() == 0);
+        particles.record(mesh, t, n);
 
         //CFL every step (also right after regridding!!! OTHERWISE UNSTABLE, DO NOT REMOVE)
         Real dt_cfl = compute_cfl_dt(mesh, par.gamma, par.cfl, dual);
@@ -568,6 +583,7 @@ int main(int argc, char* argv[]){
           }
           dt_cfl = std::min(dt_cfl, dt_diff);
         }
+        dt_cfl = std::min(dt_cfl, particles.time_step(mesh)); //the particle crosses at most particle_cfl cells
         dt = std::min(dt_cfl, tf - t);
 
         draw_progress(t, n == 0);
@@ -575,6 +591,7 @@ int main(int argc, char* argv[]){
         if(t >= t_next_save){
           writeFrame(gridfile, mesh, t);
           if(extra_out) writeExtraFrame(extrafile, mesh, t);
+          particles.write_frame(t);
           gridfile.flush();
           t_next_save += t_save;
         }
@@ -612,6 +629,16 @@ int main(int argc, char* argv[]){
           exchange_ghosts();
           apply_bcs();
         };
+        //particle half kick + back-reaction (the first one also drifts), its heat updates rho K
+        auto particle_half = [&](bool first){
+          dual_before();
+          if(first) particles.first_half(mesh, dt, hooks.potential);
+          else particles.second_half(mesh, dt, hooks.potential);
+          dual_after();
+          exchange_ghosts();
+          apply_bcs();
+        };
+        if(particles.active()) particle_half(true);
         if(cooling.active()){
           cool_removed_step = 0.0;
           cool_dt_step = dt;
@@ -640,14 +667,17 @@ int main(int argc, char* argv[]){
         cumulative_energy_loss += compute_boundary_outflow(mesh, 3) * dt;
         if(sts) sts_half(0.5*dt);
         if(cooling.active()) cool_half(0.5*dt);
+        if(particles.active()) particle_half(false);
 
         n += 1;
         t += dt;
       }
 
       if(history.active()) history.record(mesh, t, true); //final state hst sample
+      particles.record(mesh, t, n, true);
       writeFrame(gridfile, mesh, t);
       if(extra_out) writeExtraFrame(extrafile, mesh, t);
+      particles.write_frame(t);
       gridfile.flush();
       draw_progress(tf, true);
 
@@ -682,6 +712,7 @@ int main(int argc, char* argv[]){
       if(cooling.active())
         std::cout << "  Radiated (cooling)       = " << cumulative_radiated << "\n";
       std::cout << "  Energy Discrepancy       = " << std::abs(final_energy - expected_energy) << "\n";
+      particles.report(std::cout);
       std::cout << "RUNTIME: " << elapsed.count() << " seconds.\n";
     }catch(const std::exception& e){
       std::cerr << "\n[ERROR] Exception caught in simulation loop: " << e.what() << "\n";
