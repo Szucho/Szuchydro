@@ -1,7 +1,0 @@
-Output directory: kol_drag_guard_out
-Active leaf blocks created: 4
-
-time step now limited by the CFL condition at t = 0 (dt_cfl = 0.00422577, dt_diff = 0.00430836)
-
-[----------------------------------------]   0%  t=0.000  step 0
-[ERROR] Exception caught in simulation loop: kol_drag dt = 4.225771 > 0.5: the drag is too strong for its explicit integration; lower kol_drag or cfl (super-time-stepping)
