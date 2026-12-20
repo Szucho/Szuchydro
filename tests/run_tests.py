@@ -45,10 +45,20 @@ Physics problems checks:
                         wb atmosphere, energy and momentum budgets, temperature, AMR, dual energy, stiff
                         two-way coupling, escape particle_many_*: several particles from a particle_file
                         (independent = single runs, shared cells conserve, kick order, output, AMR, escape)
+    invalid_particle_*  bad particle input (missing, duplicate id, drag, file plus keys, missing file)
     hist_*              history output (history.hst): conservation, agreement with snapshots,
                         interval independence, kinetic-energy budgets (viscous, pressure work, Kolmogorov)
     sts_*               RKL2 super-time-stepping (diffusion_integrator rkl2): decay rates, time order,
                         stage counts, refinement, walls, well-balancing, integrators, drag
+    cool_*              exact cooling (cool_lambda0, cool_alpha, cool_tfloor): power law, floor, broken law,
+                        time-step and Strang order, energy budget, well-balanced floor
+    scalar_*            passive scalars (passive_scalars): advection, consistency with the density,
+                        conservation, well-balancing, contact
+    dual_*              dual energy (dual_energy 1; entropy variable K, dual_select entropy or energy; shock
+                        detector dual_eta1/dual_eta2): cold compression, conservation, cold collapse,
+                        collisions, streams, AMR, block layout, cooling, conduction, viscous heating, shear, hooks
+    invalid_cond, invalid_sat, invalid_cool, invalid_scalar, invalid_dual, invalid_sts, invalid_hist_interval,
+    invalid_kolmogorov  bad input of these thermal modules: non-zero exit and 'Parameter error'
     nowb_isothermal     well_balanced 0: must drift (the switch matters)
     wb_harmonic_axes    harmonic potential along y and x: at rest, x == transposed y (all 4 walls)
     wb_perturbation     a 1e-6 pressure pulse propagates; the far field stays at round-off
@@ -75,6 +85,21 @@ Bit-for-bit mode (local only):
 Usage:
     all tests: python3 tests/run_tests.py --exe build/szuchydro
     only names containing sod: python3 tests/run_tests.py --exe build/szuchydro -k sod
+    one group: python3 tests/run_tests.py --exe build/szuchydro --group thermal
+    list the selected names and exit: python3 tests/run_tests.py --list --group wb
+    JSON results: python3 tests/run_tests.py --exe build/szuchydro --json results.json
+        {"tests": [{"test", "pass", "runtime"}], "checks": [{"test", "label", "value", "need", "pass"}]}
+    keep the run files in a directory of your choice: python3 tests/run_tests.py --workdir runs/
+        (the directory is created if missing and never deleted)
+
+Groups (they partition ALL; --group takes one of them or a sub-group):
+    thermal     visc_, diffusion_, cond_, kol_, hist_, sts_, cool_, scalar_, dual_, and the thermal invalid_ tests
+    particles   particle_*, invalid_particle_*
+    wb          wb_*, hydrostatic_*, nowb_*, and the invalid_ tests of well-balancing (wb, hydrostatic)
+    amr         amr_*, invalid_amr_criterion
+    hydro       everything else (sod, sedov, turb, dirichlet, contact, disk, outflow, conv, ...)
+    sub-groups of thermal: viscosity, diffusion, conduction, kolmogorov, history, sts, cooling, scalars, dual
+
 Exit code 0 = all passed, 1 = something failed (CI uses this)
 """
 
@@ -945,6 +970,16 @@ def rkl2_stages_for(ratio):
     return max(2, int(np.ceil((-1.0 + np.sqrt(9.0 + 16.0*ratio))/2.0 - 1e-12)))
 
 
+RKL2_DONE = re.compile(r"Simulation completed in (\d+) steps")
+
+
+def rkl2_substeps(log):
+    """Upper bound on the stage-count lines of a run: the code logs only when s changes, and it calls the
+    RKL2 substep twice per time step (Strang), so 2 x the completed step count. 0 if the run did not finish."""
+    m = RKL2_DONE.search(log)
+    return 2*int(m.group(1)) if m else 0
+
+
 def momentum_rate(frames):
     """Decay rate of the total x-momentum between the first and the last snapshot."""
     return float(-np.log(totals(frames[-1])[1]/totals(frames[0])[1])/(frames[-1][0] - frames[0][0]))
@@ -1709,10 +1744,22 @@ def test_dual(exe, name, workdir):
             res.check(f"non-zero exit code ({tag})", code, code != 0, "!= 0")
             found = "Parameter error" in log
             res.check(f"'Parameter error' ({tag})", int(found), found, "= 1")
-        ok = run("invalid_dual", ["dual_eta1 0.001", "passive_scalars 2"])
-        res.check("dual energy with 2 passive scalars runs", int(ok is not None), ok is not None, "= 1")
-        ok = run("cool_powerlaw", ["dual_energy 1", "viscosity_nu 0.01", "diffusion_integrator rkl2"])
-        res.check("dual energy with cooling, viscosity and rkl2 runs", int(ok is not None), ok is not None, "= 1")
+        out = run("invalid_dual", ["dual_eta1 0.001", "passive_scalars 2"])
+        if out is None:
+            return res
+        fr = out[0]  #periodic box: mass and total energy are conserved
+        for k, what in ((0, "mass"), (3, "total energy E")):
+            d = abs(totals(fr[-1])[k]/totals(fr[0])[k] - 1)
+            res.check(f"2 passive scalars, dual energy: {what} conserved (first to last)", d, d < 1e-12,
+                      "< 1e-12")
+        out = run("cool_powerlaw", ["dual_energy 1", "viscosity_nu 0.01", "diffusion_integrator rkl2"])
+        if out is None:
+            return res
+        fr = out[0]  #cooling removes energy, so only the mass is conserved here
+        d = abs(totals(fr[-1])[0]/totals(fr[0])[0] - 1)
+        res.check("cooling, viscosity, rkl2, dual energy: mass conserved (first to last)", d, d < 1e-12,
+                  "< 1e-12")
+        res.check("cooling, viscosity, rkl2, dual energy: frames written", len(fr), len(fr) >= 2, ">= 2")
         return res
     return None
 
@@ -1780,7 +1827,8 @@ def test_cond(exe, name, workdir):
         diff = float(np.max(np.abs(te[3]/te[0] - tr[3]/tr[0]))/np.max(te[3]/te[0]))
         res.check("T rkl2 vs explicit (relative to max T)", diff, diff < 1e-3, "< 1e-3")
         stages = [(int(a), float(b)) for a, b in RKL2_STAGES.findall(out[1][1])]
-        res.check("stage-count lines logged", len(stages), len(stages) >= 1, ">= 1")
+        steps = rkl2_substeps(out[1][1])
+        res.check("stage-count lines logged (1 to RKL2 substeps)", len(stages), 1 <= len(stages) <= steps, f"1 to {steps}")
         bad = sum(1 for sv, rv in stages if sv != rkl2_stages_for(rv))
         res.check("stage counts not matching (s^2 + s - 2)/4 >= ratio", bad, bad == 0, "= 0")
         smax = max((sv for sv, _ in stages), default=0)
@@ -1914,8 +1962,9 @@ def test_cond(exe, name, workdir):
         diff = float(np.max(np.abs(te[3]/te[0] - tr[3]/tr[0]))/np.max(te[3]/te[0]))
         res.check("T rkl2 vs explicit (relative to max T)", diff, diff < 1e-3, "< 1e-3")
         stages = [(int(a), float(b)) for a, b in RKL2_STAGES.findall(out[1][1])]
+        steps = rkl2_substeps(out[1][1])
         bad = sum(1 for sv, rv in stages if sv != rkl2_stages_for(rv))
-        res.check("stage-count lines logged", len(stages), len(stages) >= 1, ">= 1")
+        res.check("stage-count lines logged (1 to RKL2 substeps)", len(stages), 1 <= len(stages) <= steps, f"1 to {steps}")
         res.check("stage counts not matching (s^2 + s - 2)/4 >= ratio", bad, bad == 0, "= 0")
         return res
     if name == "invalid_sat":
@@ -2754,7 +2803,8 @@ def test_case(exe, name, workdir):
                 found = "limited by sts_max_stages" in log
                 res.check("log reports the shortened step", int(found), found, "= 1")
         elif name == "sts_stage_count":
-            res.check("stage-count lines logged", len(stages), len(stages) >= 1, ">= 1")
+            steps = rkl2_substeps(log)
+            res.check("stage-count lines logged (1 to RKL2 substeps)", len(stages), 1 <= len(stages) <= steps, f"1 to {steps}")
             bad = sum(1 for sv, rv in stages if sv != rkl2_stages_for(rv))
             res.check("stage counts not matching (s^2 + s - 2)/4 >= ratio", bad, bad == 0, "= 0")
         elif name in ("sts_conservation", "sts_smr", "sts_amr"):
@@ -3144,6 +3194,40 @@ ALL = ["sod_uniform", "sod_smr", "sod_amr", "sod_amr_level2",
        "invalid_particle_file_missing"]
 
 
+def named(prefixes, exact = ()):
+    """Names of ALL that start with one of the prefixes or equal one of the exact names (ALL order)."""
+    return [n for n in ALL if n.startswith(tuple(prefixes)) or n in exact]
+
+
+#the five main groups partition ALL; the thermal sub-groups below are for convenience only
+THERMAL = ("visc_", "diffusion_", "cond_", "kol_", "hist_", "sts_", "cool_", "scalar_", "dual_")
+THERMAL_INVALID = ("invalid_cond", "invalid_sat", "invalid_cool", "invalid_scalar", "invalid_dual",
+                   "invalid_sts", "invalid_hist_interval", "invalid_kolmogorov")
+GROUPS = {"thermal": named(THERMAL, THERMAL_INVALID),
+          "particles": named(("particle_", "invalid_particle_")),
+          "wb": named(("wb_", "hydrostatic_", "nowb_", "invalid_wb_", "invalid_hydrostatic_")),
+          "amr": named(("amr_", "invalid_amr_"))}
+GROUPS["hydro"] = [n for n in ALL if all(n not in members for members in GROUPS.values())]
+MAIN_GROUPS = ["thermal", "particles", "wb", "amr", "hydro"]
+if sorted(n for g in MAIN_GROUPS for n in GROUPS[g]) != sorted(ALL):
+    raise RuntimeError("test groups do not partition ALL (a name is in two groups or in none)")
+GROUPS.update({"viscosity": named(("visc_",)), "diffusion": named(("diffusion_",)),
+               "conduction": named(("cond_",)), "kolmogorov": named(("kol_",)),
+               "history": named(("hist_",)), "sts": named(("sts_",)), "cooling": named(("cool_",)),
+               "scalars": named(("scalar_",)), "dual": named(("dual_",))})
+
+
+def json_value(v):
+    #numpy scalars to plain Python; non-finite floats become strings (JSON has no nan or inf)
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, (int, np.integer)):
+        return int(v)
+    if isinstance(v, (float, np.floating)):
+        return float(v) if np.isfinite(v) else str(float(v))
+    return v if isinstance(v, str) else str(v)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Szuchydro test suite")
     ap.add_argument("--exe", default="build/szuchydro", help="path to the executable")
@@ -3155,17 +3239,33 @@ def main():
     ap.add_argument("--extra", action="append", default=[], metavar="LINE",
                     help="append this line to every test case, e.g. --extra 'integrator vl2' (repeatable)")
     ap.add_argument("--tol", type=float, default=0.0,
-                    help=("with --compare-ref: accept max relative"  
+                    help=("with --compare-ref: accept max relative "
                     "differences up to this (default 0 = bit-for-bit)"))
+    ap.add_argument("--group", default = None, metavar = "NAME",
+                    help="only run this group: thermal, particles, wb, amr, hydro or a thermal sub-group")
+    ap.add_argument("--list", action = "store_true", help = "print the selected test names and exit")
+    ap.add_argument("--json", metavar = "FILE", help = "write the test and check results to FILE as JSON")
+    ap.add_argument("--workdir", metavar = "DIR",
+                    help = "use DIR as the work directory (created if missing, never deleted)")
+
 
     a = ap.parse_args()
     EXTRA.extend(a.extra)
+    if a.group is not None and a.group not in GROUPS:
+        ap.error(f"unknown group '{a.group}', valid groups: {', '.join(GROUPS)}")
+    names = [n for n in ALL if a.k in n and (a.group is None or n in GROUPS[a.group])]
+    if a.list:
+        print("\n".join(names))
+        sys.exit(0)
     exe = os.path.abspath(a.exe)
     if not os.path.isfile(exe):
         sys.exit(f"executable not found: {exe}")
 
-    names = [n for n in ALL if a.k in n]
-    work = tempfile.mkdtemp(prefix="szuchydro_tests_")
+    if a.workdir:
+        work = os.path.abspath(a.workdir)
+        os.makedirs(work, exist_ok = True)
+    else:
+        work = tempfile.mkdtemp(prefix="szuchydro_tests_")
     print(f"running {len(names)} test(s) in {work}\n")
 
     results, hashes, finals = [], {}, {}
@@ -3187,6 +3287,15 @@ def main():
                 finals[n] = frames[-1]
 
 
+    if a.json:
+        report = {"tests": [{"test": n, "pass": bool(r.passed), "runtime": json_value(r.runtime)}
+                            for n, r in zip(names, results)],
+                  "checks": [{"test": n, "label": what, "value": json_value(val), "need": json_value(lim),
+                              "pass": bool(ok_)}
+                             for n, r in zip(names, results) for what, val, ok_, lim in r.checks]}
+        with open(a.json, "w") as f:
+            json.dump(report, f, indent = 2)
+        print(f"\nresults written to {a.json}")
     ok = all(r.passed for r in results) #only if every test passed
     if a.save_ref:
         os.makedirs(a.save_ref, exist_ok=True)
@@ -3227,7 +3336,7 @@ def main():
             print(f"    {'within tol' if within else 'DIFFERENT '}  {n} max rel. diff: {detail}")
 
 
-    if not a.keep:
+    if not a.keep and not a.workdir:
         shutil.rmtree(work, ignore_errors=True)
     print("\nALL PASSED" if ok else "\nSOME TESTS FAILED")
     sys.exit(0 if ok else 1)

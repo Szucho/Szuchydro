@@ -1,0 +1,5517 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>validation_thermal</title>
+  <style>
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #1a1a1a;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <script
+  src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"
+  type="text/javascript"></script>
+</head>
+<body>
+<h1 id="thermal-validation-report">Thermal validation report</h1>
+<p>Szuchydro thermal test group: viscosity, diffusion, conduction,
+Kolmogorov flow, history output, RKL2 super-time-stepping, exact
+cooling, passive scalars and dual energy. Each check compares a
+numerical result with an exact or reference solution, or with a
+conservation law, and records the measured value and the limit it must
+meet. The figures are drawn from the same run outputs, and each figure’s
+own scalar is compared with the test value (see the consistency
+table).</p>
+<p>Regenerate with:</p>
+<pre><code>python3 scripts/validation_report.py --group thermal --workdir validation_runs --out docs/validation_thermal.md --figdir docs/figures/validation</code></pre>
+<h2 id="governing-relations">Governing relations</h2>
+<p><span class="math display">\[ u_x(y,t) = u_0\, e^{-\nu k^2 t}\,\sin(k
+y) \tag{1} \]</span></p>
+<p><span class="math display">\[ \delta s \propto e^{-\chi k^2 t},
+\qquad \chi = \kappa/(\rho c_p) \tag{2} \]</span></p>
+<p><span class="math display">\[ \mathbf{q}_{\rm S} = -\kappa(T)\nabla
+T, \qquad \kappa(T) = \kappa_0 T^{n}, \quad n = \tfrac{5}{2} \tag{3}
+\]</span></p>
+<p><span class="math display">\[ |q| = \frac{|q_{\rm S}|\, q_{\rm
+sat}}{q_{\rm sat} + |q_{\rm S}|}, \qquad q_{\rm sat} = 6\,\rho\, T^{3/2}
+\tag{4} \]</span></p>
+<p><span class="math display">\[ \frac{dT}{dt} = -(\gamma -
+1)\,\rho\,\Lambda(T) \tag{5} \]</span></p>
+<p><span class="math display">\[ u(y,t) = U\bigl[1 - e^{-(\nu k^2 +
+\alpha)t}\bigr]\sin(k y), \qquad U = \frac{F}{\nu k^2 + \alpha} \tag{6}
+\]</span></p>
+<p><span class="math display">\[ \frac{s^2 + s - 2}{4} \ge r, \qquad r =
+\frac{\Delta t}{\Delta t_{\rm diff}} \tag{7} \]</span></p>
+<p><span class="math display">\[ p_K = (\rho K)\,\rho^{\gamma - 1},
+\qquad p_E = (\gamma - 1)\left(E - \tfrac{1}{2}\rho v^2\right) \tag{8}
+\]</span></p>
+<h2 id="summary">Summary</h2>
+<table>
+<thead>
+<tr>
+<th>sub-group</th>
+<th>tests</th>
+<th>checks</th>
+<th>passed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>viscosity</td>
+<td>6</td>
+<td>37</td>
+<td>37</td>
+</tr>
+<tr>
+<td>diffusion</td>
+<td>12</td>
+<td>103</td>
+<td>103</td>
+</tr>
+<tr>
+<td>conduction</td>
+<td>18</td>
+<td>121</td>
+<td>121</td>
+</tr>
+<tr>
+<td>kolmogorov</td>
+<td>10</td>
+<td>60</td>
+<td>60</td>
+</tr>
+<tr>
+<td>history</td>
+<td>7</td>
+<td>64</td>
+<td>64</td>
+</tr>
+<tr>
+<td>sts</td>
+<td>18</td>
+<td>125</td>
+<td>125</td>
+</tr>
+<tr>
+<td>cooling</td>
+<td>7</td>
+<td>29</td>
+<td>29</td>
+</tr>
+<tr>
+<td>scalars</td>
+<td>5</td>
+<td>17</td>
+<td>17</td>
+</tr>
+<tr>
+<td>dual</td>
+<td>16</td>
+<td>55</td>
+<td>55</td>
+</tr>
+<tr>
+<td>invalid</td>
+<td>8</td>
+<td>58</td>
+<td>58</td>
+</tr>
+<tr>
+<td><strong>total</strong></td>
+<td>107</td>
+<td>669</td>
+<td>669</td>
+</tr>
+</tbody>
+</table>
+<h2 id="viscosity">Viscosity</h2>
+<p>Viscosity (nu, nu_b): a shear wave decays at the rate of Equation
+(1), and the measured rate must match it at second order in the grid
+spacing (N = 16, 32, 64). The diagonal-mode check subtracts the inviscid
+run, which carries the scheme’s own numerical damping.</p>
+<figure>
+<img src="figures/validation/F1_decay.png" alt="F1: F1_decay" />
+<figcaption aria-hidden="true">F1: F1_decay</figcaption>
+</figure>
+<figure>
+<img src="figures/validation/F2_convergence.png"
+alt="F2: F2_convergence" />
+<figcaption aria-hidden="true">F2: F2_convergence</figcaption>
+</figure>
+<p>Tests: 6, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>visc_shear_decay</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_decay</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_decay</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_decay</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_decay</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_decay</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_decay</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_decay</td>
+<td>shear decay rate vs exp(-nu k^2 t)</td>
+<td>0.000803</td>
+<td>&lt; 0.005 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_walls</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_walls</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_walls</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_walls</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_walls</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_walls</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_walls</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_shear_walls</td>
+<td>shear decay rate vs exp(-nu k^2 t)</td>
+<td>0.000803</td>
+<td>&lt; 0.005 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_convergence</td>
+<td>convergence order of the diffusive decay rate</td>
+<td>2.03</td>
+<td>&gt;= 1.8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_convergence</td>
+<td>diffusive decay rate at N = 64 vs exact</td>
+<td>0.00197</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_integrators</td>
+<td>shear decay rate vs exp(-nu k^2 t) (euler)</td>
+<td>3e-05</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_integrators</td>
+<td>shear decay rate vs exp(-nu k^2 t) (rk2)</td>
+<td>0.000803</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_dt_limited</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_dt_limited</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_dt_limited</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_dt_limited</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_dt_limited</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_dt_limited</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_dt_limited</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_dt_limited</td>
+<td>shear decay rate vs exp(-nu k^2 t)</td>
+<td>0.000803</td>
+<td>&lt; 0.01 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_dt_limited</td>
+<td>log reports the diffusive time-step limit</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_heating</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_heating</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_heating</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_heating</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_heating</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_heating</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_heating</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>visc_heating</td>
+<td>viscous heating pattern: measured / predicted cos(2ky)
+amplitude</td>
+<td>0.935</td>
+<td>in (0.8, 1.2)</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="diffusion">Diffusion</h2>
+<p>Diffusion with well-balancing: a hydrostatic atmosphere with
+viscosity and conduction must stay at rest to round-off, on uniform,
+refined (SMR) and adaptive (AMR) grids, with the explicit integrator and
+with RKL2 [Meyer2014].</p>
+<figure>
+<img src="figures/validation/F7_wellbalance_diffusion.png"
+alt="F7: F7_wellbalance_diffusion" />
+<figcaption aria-hidden="true">F7: F7_wellbalance_diffusion</figcaption>
+</figure>
+<p>Tests: 12, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>diffusion_sound_damping</td>
+<td>damping from viscosity_nu vs linear theory</td>
+<td>0.00269</td>
+<td>&lt; 2e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_sound_damping</td>
+<td>damping from viscosity_bulk vs linear theory</td>
+<td>0.0023</td>
+<td>&lt; 2e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_sound_damping</td>
+<td>damping from conduction_chi vs linear theory</td>
+<td>0.00888</td>
+<td>&lt; 2e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>snapshots written</td>
+<td>2</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>min density</td>
+<td>0.494</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>min pressure</td>
+<td>0.383</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>mass conservation |dQ|/Q</td>
+<td>2.22e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>energy conservation |dQ|/Q</td>
+<td>4.44e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>x-momentum conservation</td>
+<td>1.22e-16</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>y-momentum conservation</td>
+<td>3.67e-16</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_conservation</td>
+<td>kinetic-energy loss with diffusion minus without</td>
+<td>0.0368</td>
+<td>&gt; 1e-2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>mass conservation |dQ|/Q</td>
+<td>1.11e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>energy conservation |dQ|/Q</td>
+<td>6.66e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>x-momentum conservation</td>
+<td>5.5e-19</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>y-momentum conservation</td>
+<td>1.3e-22</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>shear decay rate with a refined band</td>
+<td>0.00732</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_smr</td>
+<td>refined blocks present (max level)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>min density</td>
+<td>0.0189</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>min pressure</td>
+<td>0.0189</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>max |v|/cs</td>
+<td>2.33e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>max |rho/rho0 - 1|</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_rest</td>
+<td>mass change</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>min density</td>
+<td>0.0117</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>min pressure</td>
+<td>0.117</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>max |v|/cs</td>
+<td>5.32e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>max |rho/rho0 - 1|</td>
+<td>1.55e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump</td>
+<td>mass change</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>min density</td>
+<td>0.0117</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>min pressure</td>
+<td>0.117</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>heat flows at the jump: max |dT/T|</td>
+<td>0.132</td>
+<td>&gt; 1e-4</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>mass conservation |dM|/M</td>
+<td>2.22e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_tjump_cond</td>
+<td>far from the jump (|y - y_jump| &gt; 1.3): max |v|/cs</td>
+<td>3.6e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>min density</td>
+<td>0.051</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>min pressure</td>
+<td>0.051</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>max |v|/cs</td>
+<td>8.83e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>max |rho/rho0 - 1|</td>
+<td>1.11e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_iso</td>
+<td>mass change</td>
+<td>2.22e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>min density</td>
+<td>0.00866</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>min pressure</td>
+<td>0.0013</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>max |v|/cs</td>
+<td>4.1e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>max |rho/rho0 - 1|</td>
+<td>7.99e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pointmass_poly</td>
+<td>mass change</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>min density</td>
+<td>0.0186</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>min pressure</td>
+<td>0.0186</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>max |v|/cs</td>
+<td>1.75e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>max |rho/rho0 - 1|</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_smr</td>
+<td>mass change</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>min density</td>
+<td>0.0186</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>min pressure</td>
+<td>0.0186</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>nothing refined at rest (max level, all snapshots)</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>max |v|/cs</td>
+<td>1.6e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>max |rho/rho0 - 1|</td>
+<td>9.99e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_amr</td>
+<td>mass change</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pulse</td>
+<td>far field with nu: max |v|/cs for r &gt; 1.7</td>
+<td>9.94e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_pulse</td>
+<td>wave with nu / without</td>
+<td>0.728</td>
+<td>&lt; 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_integrators</td>
+<td>max |v|/cs (euler)</td>
+<td>2.33e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>diffusion_wb_integrators</td>
+<td>max |v|/cs (rk2)</td>
+<td>2.33e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="conduction">Conduction</h2>
+<p>Conduction: entropy modes decay at the rate of Equation (2). Steady
+conduction with a power-law coefficient kappa T^n, n = 2.5 (Equation
+(3); the Spitzer dependence [Spitzer1962]), is compared with the exact
+solution of the steady ODE. The saturated flux (Equation (4)) limits the
+conductive flux [Cowie1977]; the implementation follows [Brueggen2023],
+and the saturated profile is checked against a shooting solution.</p>
+<figure>
+<img src="figures/validation/F3_steady_conduction.png"
+alt="F3: F3_steady_conduction" />
+<figcaption aria-hidden="true">F3: F3_steady_conduction</figcaption>
+</figure>
+<p>Tests: 18, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>cond_entropy_mode</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_entropy_mode</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_entropy_mode</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_entropy_mode</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_entropy_mode</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_entropy_mode</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_entropy_mode</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_entropy_mode</td>
+<td>entropy-mode decay rate vs exp(-chi k^2 t)</td>
+<td>0.0013</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_walls</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_walls</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_walls</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_walls</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_walls</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_walls</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_walls</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_walls</td>
+<td>entropy-mode decay rate vs exp(-chi k^2 t)</td>
+<td>0.0013</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_walls</td>
+<td>total energy conserved (insulating walls)</td>
+<td>2.22e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_convergence</td>
+<td>convergence order of the diffusive decay rate</td>
+<td>1.98</td>
+<td>&gt;= 1.8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_convergence</td>
+<td>diffusive decay rate at N = 64 vs exact</td>
+<td>0.000583</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_steady</td>
+<td>steady T vs exact (T^(n + 1) linear), Ny = 64</td>
+<td>2.27e-05</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_steady</td>
+<td>steady state at rest, max |v|/cs (Ny = 64)</td>
+<td>2.33e-05</td>
+<td>&lt; 1e-4</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_steady</td>
+<td>order of convergence (Ny 64 -&gt; 128)</td>
+<td>2.03</td>
+<td>&gt;= 1.8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_mode</td>
+<td>entropy-mode rate vs kappa T0^n k^2/(rho0 c_p), T0 = 1</td>
+<td>0.000316</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_mode</td>
+<td>entropy-mode rate vs kappa T0^n k^2/(rho0 c_p), T0 = 2</td>
+<td>0.00273</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_mode</td>
+<td>rate ratio T0 = 2 / T0 = 1 vs 2^(n + 1)</td>
+<td>0.00242</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_kappa_vs_chi</td>
+<td>decay rate kappa (n = 0) / chi = kappa/(rho c_p) - 1 (amplitude
+1e-8)</td>
+<td>1.6e-08</td>
+<td>&lt; 1e-6</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>min density</td>
+<td>0.0247</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>min pressure</td>
+<td>0.85</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>max T never above the initial max (maximum principle)</td>
+<td>0</td>
+<td>&lt; 1e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>min T never below the initial min</td>
+<td>0</td>
+<td>&lt; 1e-9 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_hotspot</td>
+<td>conduction cools the spot: max T(end)/max T(0)</td>
+<td>0.443</td>
+<td>&lt; 0.9</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_rkl2</td>
+<td>T rkl2 vs explicit (relative to max T)</td>
+<td>0.000537</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_rkl2</td>
+<td>stage-count lines logged (1 to RKL2 substeps)</td>
+<td>7</td>
+<td>1 to 60</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_rkl2</td>
+<td>stage counts not matching (s^2 + s - 2)/4 &gt;= ratio</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_rkl2</td>
+<td>RKL2 stages used (max)</td>
+<td>8</td>
+<td>&gt; 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>mass |dM|/M (SMR explicit)</td>
+<td>6.66e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>energy |dE|/E (SMR explicit)</td>
+<td>1.11e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>refined blocks present (SMR explicit)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>mass |dM|/M (rkl2)</td>
+<td>1.33e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>energy |dE|/E (rkl2)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>refined blocks present (rkl2)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>mass |dM|/M (1 density_gradient)</td>
+<td>6.66e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>energy |dE|/E (1 density_gradient)</td>
+<td>1.11e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>refined blocks present (1 density_gradient)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>mass |dM|/M (density_gradient rkl2)</td>
+<td>1.33e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>energy |dE|/E (density_gradient rkl2)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_conservation</td>
+<td>refined blocks present (density_gradient rkl2)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb</td>
+<td>cond_pl_wb: max |v|/cs</td>
+<td>2.45e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb</td>
+<td>diffusion_wb_smr: max |v|/cs</td>
+<td>1.75e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb</td>
+<td>diffusion_wb_amr: max |v|/cs</td>
+<td>1.75e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb</td>
+<td>rkl2: max |v|/cs</td>
+<td>2.6e-14</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>explicit: reference self-checks after regrids</td>
+<td>119</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>explicit: worst reference vs initial condition</td>
+<td>0</td>
+<td>&lt; 1e-14</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>explicit: mass |dM|/M</td>
+<td>2.22e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>rkl2: reference self-checks after regrids</td>
+<td>68</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>rkl2: worst reference vs initial condition</td>
+<td>0</td>
+<td>&lt; 1e-14</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>rkl2: mass |dM|/M</td>
+<td>5.55e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>explicit: shock position vs uniform (fine cells)</td>
+<td>0</td>
+<td>&lt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>explicit: peak |v|/cs vs uniform</td>
+<td>0.000395</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>explicit: max T vs uniform</td>
+<td>0.00079</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>explicit: |v|/cs beyond 1.2 from the blast (regrid offsets ahead of
+the shock)</td>
+<td>4.97e-07</td>
+<td>&lt; 1e-5</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>explicit: |v|/cs beyond 1.4 (never refined, at rest)</td>
+<td>3.19e-13</td>
+<td>&lt; 1e-11</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>rkl2: shock position vs uniform (fine cells)</td>
+<td>0</td>
+<td>&lt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>rkl2: peak |v|/cs vs uniform</td>
+<td>0.000154</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>rkl2: max T vs uniform</td>
+<td>0.00146</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>rkl2: |v|/cs beyond 1.2 from the blast (regrid offsets ahead of the
+shock)</td>
+<td>5.57e-07</td>
+<td>&lt; 1e-5</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_pl_wb_blast_amr</td>
+<td>rkl2: |v|/cs beyond 1.4 (never refined, at rest)</td>
+<td>2.96e-13</td>
+<td>&lt; 1e-11</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_steady</td>
+<td>steady T vs exact saturated profile, Ny = 64</td>
+<td>2.38e-05</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_steady</td>
+<td>differs from the unsaturated profile (relative)</td>
+<td>0.0302</td>
+<td>&gt; 0.02</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_steady</td>
+<td>order of convergence (Ny 32 -&gt; 64)</td>
+<td>1.85</td>
+<td>&gt;= 1.8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_weak</td>
+<td>sat 1e12 vs no saturation: max field difference (relative)</td>
+<td>1.28e-13</td>
+<td>&lt; 1e-10</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_diagonal</td>
+<td>saturated: amplitude decay diagonal / along y - 1</td>
+<td>5.1e-05</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_diagonal</td>
+<td>unsaturated: diagonal / along y - 1 (same discretisation)</td>
+<td>6.73e-07</td>
+<td>&lt; 1e-4</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_diagonal</td>
+<td>saturation matters: decay with / without saturation</td>
+<td>0.334</td>
+<td>&lt; 0.7</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>min density</td>
+<td>0.0114</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>min pressure</td>
+<td>0.988</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>max T never above the initial max (maximum principle)</td>
+<td>0</td>
+<td>&lt; 1e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>min T never below the initial min</td>
+<td>0</td>
+<td>&lt; 1e-9 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>conduction cools the spot: max T(end)/max T(0)</td>
+<td>0.884</td>
+<td>&lt; 0.9</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_hotspot</td>
+<td>saturation slows the cooling (without it: 0.44,
+cond_pl_hotspot)</td>
+<td>0.884</td>
+<td>&gt; 0.6</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_rkl2</td>
+<td>T rkl2 vs explicit (relative to max T)</td>
+<td>4.69e-05</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_rkl2</td>
+<td>stage-count lines logged (1 to RKL2 substeps)</td>
+<td>3</td>
+<td>1 to 74</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_rkl2</td>
+<td>stage counts not matching (s^2 + s - 2)/4 &gt;= ratio</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>mass |dM|/M (SMR explicit)</td>
+<td>5e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>energy |dE|/E (SMR explicit)</td>
+<td>4.11e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>refined blocks present (SMR explicit)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>mass |dM|/M (rkl2)</td>
+<td>5.11e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>energy |dE|/E (rkl2)</td>
+<td>5.33e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>refined blocks present (rkl2)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>mass |dM|/M (1 density_gradient)</td>
+<td>5e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>energy |dE|/E (1 density_gradient)</td>
+<td>4.11e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>refined blocks present (1 density_gradient)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>mass |dM|/M (density_gradient rkl2)</td>
+<td>5.11e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>energy |dE|/E (density_gradient rkl2)</td>
+<td>5.33e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_conservation</td>
+<td>refined blocks present (density_gradient rkl2)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>explicit: reference self-checks after regrids</td>
+<td>152</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>explicit: worst reference vs initial condition</td>
+<td>0</td>
+<td>&lt; 1e-14</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>explicit: mass |dM|/M</td>
+<td>4.44e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>rkl2: reference self-checks after regrids</td>
+<td>70</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>rkl2: worst reference vs initial condition</td>
+<td>0</td>
+<td>&lt; 1e-14</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>rkl2: mass |dM|/M</td>
+<td>3.66e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>explicit: shock position vs uniform (fine cells)</td>
+<td>0</td>
+<td>&lt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>explicit: peak |v|/cs vs uniform</td>
+<td>0.000467</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>explicit: max T vs uniform</td>
+<td>0.000973</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>explicit: |v|/cs beyond 1.2 from the blast (regrid offsets ahead of
+the shock)</td>
+<td>4.82e-07</td>
+<td>&lt; 1e-5</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>explicit: |v|/cs beyond 1.4 (never refined, at rest)</td>
+<td>4.23e-13</td>
+<td>&lt; 1e-11</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>rkl2: shock position vs uniform (fine cells)</td>
+<td>0</td>
+<td>&lt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>rkl2: peak |v|/cs vs uniform</td>
+<td>0.000146</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>rkl2: max T vs uniform</td>
+<td>0.00206</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>rkl2: |v|/cs beyond 1.2 from the blast (regrid offsets ahead of the
+shock)</td>
+<td>5.57e-07</td>
+<td>&lt; 1e-5</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cond_sat_wb_blast_amr</td>
+<td>rkl2: |v|/cs beyond 1.4 (never refined, at rest)</td>
+<td>2.73e-13</td>
+<td>&lt; 1e-11</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="kolmogorov">Kolmogorov</h2>
+<p>Kolmogorov flow: the laminar transient follows Equation (6) with U =
+F/(nu k^2 + alpha). The steady profile is U sin(k y), and the energy
+budget closes: injected work equals friction plus viscous loss.</p>
+<figure>
+<img src="figures/validation/F6_kolmogorov_laminar.png"
+alt="F6: F6_kolmogorov_laminar" />
+<figcaption aria-hidden="true">F6: F6_kolmogorov_laminar</figcaption>
+</figure>
+<p>Tests: 10, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>kol_laminar_transient</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_transient</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_transient</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_transient</td>
+<td>snapshots written</td>
+<td>5</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_transient</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_transient</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_transient</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_transient</td>
+<td>amplitude vs U (1 - exp(-(nu k^2 + alpha) t)), all snapshots</td>
+<td>0.000265</td>
+<td>&lt; 1e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_transient</td>
+<td>total energy change vs forcing work - drag work</td>
+<td>0.000159</td>
+<td>&lt; 2e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>amplitude vs the laminar U = F/(nu k^2 + alpha)</td>
+<td>0.000634</td>
+<td>&lt; 1e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>transverse flow: max |rho v| / U</td>
+<td>8.64e-05</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_laminar_steady</td>
+<td>energy budget: (friction + viscous) / injection</td>
+<td>0.998</td>
+<td>1 +- 1e-2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_momentum</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_momentum</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_momentum</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_momentum</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_momentum</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_momentum</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_momentum</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_momentum</td>
+<td>mean flow: Px(t)/Px(0) vs exp(-alpha t)</td>
+<td>2.33e-09</td>
+<td>&lt; 1e-6 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_momentum</td>
+<td>no y-momentum: |Py|/|Px(0)|</td>
+<td>6.62e-21</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_instability</td>
+<td>Re = 5: v_rms(t = 20) / v_rms(0)</td>
+<td>17.2</td>
+<td>&gt; 10</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_instability</td>
+<td>Re = 0.5: v_rms(t = 20) / v_rms(0)</td>
+<td>0.052</td>
+<td>&lt; 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_cooling</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_cooling</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_cooling</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_cooling</td>
+<td>snapshots written</td>
+<td>2</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_cooling</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_cooling</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_cooling</td>
+<td>min pressure</td>
+<td>1.02</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_cooling</td>
+<td>(T - T0)/(T_init - T0) vs exp(-t/tau), tau &lt; dt</td>
+<td>2.22e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_heating_balance</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_heating_balance</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_heating_balance</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_heating_balance</td>
+<td>snapshots written</td>
+<td>5</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_heating_balance</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_heating_balance</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_heating_balance</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_heating_balance</td>
+<td>max |T/T0 - 1| over all snapshots</td>
+<td>5.2e-07</td>
+<td>&lt; 1e-5</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_reproducible</td>
+<td>same seed: max |difference|</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_reproducible</td>
+<td>other seed: max |difference|</td>
+<td>0.00177</td>
+<td>&gt; 1e-6</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_drag_guard</td>
+<td>non-zero exit code</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_drag_guard</td>
+<td>message names the drag limit</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_energy_budget</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_energy_budget</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_energy_budget</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_energy_budget</td>
+<td>snapshots written</td>
+<td>21</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_energy_budget</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_energy_budget</td>
+<td>min density</td>
+<td>0.999</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_energy_budget</td>
+<td>min pressure</td>
+<td>9.99</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_energy_budget</td>
+<td>settled state is non-laminar: v_rms/u_rms</td>
+<td>0.654</td>
+<td>&gt; 0.3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_energy_budget</td>
+<td>settled state: (friction + viscous) / injection</td>
+<td>0.86</td>
+<td>in (0.8, 1.02)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>kol_scaling_laminar</td>
+<td>exponent p of u_rms ~ a_rms^p (laminar)</td>
+<td>1</td>
+<td>1 +- 1e-3</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="history">History</h2>
+<p>History output: integrals in history.hst agree with the snapshots to
+round-off, the kinetic-energy budget closes to the numerical dissipation
+of the scheme, and the rates are integrated every step, independently of
+the output interval.</p>
+<figure>
+<img src="figures/validation/F8_history_budget.png"
+alt="F8: F8_history_budget" />
+<figcaption aria-hidden="true">F8: F8_history_budget</figcaption>
+</figure>
+<p>Tests: 7, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>hist_conservation</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_conservation</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_conservation</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_conservation</td>
+<td>snapshots written</td>
+<td>2</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_conservation</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_conservation</td>
+<td>min density</td>
+<td>0.477</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_conservation</td>
+<td>min pressure</td>
+<td>0.364</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_conservation</td>
+<td>history lines written</td>
+<td>10</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_conservation</td>
+<td>mass column constant: max relative change</td>
+<td>3.11e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_conservation</td>
+<td>Etot column constant: max relative change</td>
+<td>1.78e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>snapshots written</td>
+<td>5</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>min density</td>
+<td>0.477</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>min pressure</td>
+<td>0.364</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>history lines written</td>
+<td>45</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>history line at snapshot t = 0.0000</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>history line at snapshot t = 0.2559</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>history line at snapshot t = 0.5113</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>history line at snapshot t = 0.7664</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>history line at snapshot t = 1.0000</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_matches_snapshots</td>
+<td>history vs grid.bin integrals: max relative difference</td>
+<td>2.12e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_interval_independent</td>
+<td>rows of the sparse history found in the dense one</td>
+<td>4</td>
+<td>= 4</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_interval_independent</td>
+<td>max |difference| over all columns</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>history lines written</td>
+<td>239</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>int D_visc vs -(E_kin(t) - E_kin(0))</td>
+<td>0.00241</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_shear_decay</td>
+<td>|eps_num/dE_kin| vs the stencil difference (k dy)^2/4</td>
+<td>0.999</td>
+<td>1 +- 0.05</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>min pressure</td>
+<td>0.999</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>history lines written</td>
+<td>428</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>kinetic energy oscillates: max |E_kin - E_kin0| / E_kin max</td>
+<td>1</td>
+<td>&gt; 0.5</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_pressure_work</td>
+<td>max |eps_num| / oscillation amplitude</td>
+<td>0.00257</td>
+<td>&lt; 5e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_laminar_budget</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_laminar_budget</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_laminar_budget</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_laminar_budget</td>
+<td>snapshots written</td>
+<td>5</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_laminar_budget</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_laminar_budget</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_laminar_budget</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_laminar_budget</td>
+<td>history lines written</td>
+<td>475</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_laminar_budget</td>
+<td>|eps_num| / kinetic-energy gain</td>
+<td>0.00159</td>
+<td>&lt; 3e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_kolmogorov_eps</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_kolmogorov_eps</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_kolmogorov_eps</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_kolmogorov_eps</td>
+<td>snapshots written</td>
+<td>21</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_kolmogorov_eps</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_kolmogorov_eps</td>
+<td>min density</td>
+<td>0.999</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_kolmogorov_eps</td>
+<td>min pressure</td>
+<td>9.99</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_kolmogorov_eps</td>
+<td>history lines written</td>
+<td>2490</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>hist_kolmogorov_eps</td>
+<td>settled state: eps_num rate / forcing power</td>
+<td>0.131</td>
+<td>in (0.05, 0.3)</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="sts">Sts</h2>
+<p>RKL2 super-time-stepping [Meyer2014]: decay rates and the time order
+match the explicit integrator, and the stage count follows the condition
+of Equation (7). The operator splitting is second order in time
+[Strang1968].</p>
+<p>Tests: 18, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>sts_shear_decay</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_shear_decay</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_shear_decay</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_shear_decay</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_shear_decay</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_shear_decay</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_shear_decay</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_shear_decay</td>
+<td>decay rate vs exact (rkl2)</td>
+<td>0.00087</td>
+<td>&lt; 0.005 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_shear_decay</td>
+<td>RKL2 stages used (max)</td>
+<td>9</td>
+<td>&gt; 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_entropy_mode</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_entropy_mode</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_entropy_mode</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_entropy_mode</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_entropy_mode</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_entropy_mode</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_entropy_mode</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_entropy_mode</td>
+<td>decay rate vs exact (rkl2)</td>
+<td>0.00148</td>
+<td>&lt; 0.005 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_entropy_mode</td>
+<td>RKL2 stages used (max)</td>
+<td>5</td>
+<td>&gt; 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_matches_explicit</td>
+<td>decay rate rkl2 / explicit - 1</td>
+<td>6.7e-05</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_time_convergence</td>
+<td>order in time of the decay rate (RKL2)</td>
+<td>1.85</td>
+<td>&gt;= 1.8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_strang_order</td>
+<td>steady amplitude rkl2 / explicit - 1 (cfl 0.4)</td>
+<td>2.83e-05</td>
+<td>&lt; 1e-4</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_strang_order</td>
+<td>order in time of the splitting error</td>
+<td>2.07</td>
+<td>&gt;= 1.8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_sound_damping</td>
+<td>damping from nu (rkl2) vs linear theory</td>
+<td>0.00264</td>
+<td>&lt; 2e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_sound_damping</td>
+<td>damping from nu_b (rkl2) vs linear theory</td>
+<td>0.00224</td>
+<td>&lt; 2e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_sound_damping</td>
+<td>damping from chi (rkl2) vs linear theory</td>
+<td>0.00888</td>
+<td>&lt; 2e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_stage_count</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_stage_count</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_stage_count</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_stage_count</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_stage_count</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_stage_count</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_stage_count</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_stage_count</td>
+<td>stage-count lines logged (1 to RKL2 substeps)</td>
+<td>2</td>
+<td>1 to 24</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_stage_count</td>
+<td>stage counts not matching (s^2 + s - 2)/4 &gt;= ratio</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>decay rate vs exact (rkl2)</td>
+<td>0.000149</td>
+<td>&lt; 0.01 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>RKL2 stages used (max)</td>
+<td>39</td>
+<td>&gt; 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_large_ratio</td>
+<td>largest ratio (dt/2)/dt_sts</td>
+<td>371</td>
+<td>&gt; 200</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>decay rate vs exact (rkl2)</td>
+<td>0.000813</td>
+<td>&lt; 0.005 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>RKL2 stages used (max)</td>
+<td>5</td>
+<td>&gt; 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>at most sts_max_stages = 5 stages</td>
+<td>5</td>
+<td>&lt;= 5</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_max_stages</td>
+<td>log reports the shortened step</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>snapshots written</td>
+<td>2</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>min density</td>
+<td>0.494</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>min pressure</td>
+<td>0.384</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>mass conservation |dQ|/Q</td>
+<td>2.22e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>energy conservation |dQ|/Q</td>
+<td>1.11e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>x-momentum conservation</td>
+<td>0</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>y-momentum conservation</td>
+<td>1.22e-16</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>RKL2 stages used (max)</td>
+<td>2</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_conservation</td>
+<td>kinetic-energy loss with diffusion minus without</td>
+<td>0.0367</td>
+<td>&gt; 1e-2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>mass conservation |dQ|/Q</td>
+<td>4.82e-14</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>energy conservation |dQ|/Q</td>
+<td>3.31e-14</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>x-momentum conservation</td>
+<td>1.34e-17</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>y-momentum conservation</td>
+<td>1.53e-21</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>shear decay rate with a refined band</td>
+<td>0.00721</td>
+<td>&lt; 1e-2 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>refined blocks present (max level)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_smr</td>
+<td>RKL2 stages used (max)</td>
+<td>8</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>snapshots written</td>
+<td>2</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>min density</td>
+<td>0.514</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>min pressure</td>
+<td>0.396</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>mass conservation |dQ|/Q</td>
+<td>5.55e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>energy conservation |dQ|/Q</td>
+<td>3.33e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>x-momentum conservation</td>
+<td>4.89e-16</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>y-momentum conservation</td>
+<td>0</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>AMR refined (max level over snapshots)</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_amr</td>
+<td>RKL2 stages used (max)</td>
+<td>2</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_walls</td>
+<td>shear mode between Closed walls: rate vs nu k^2 (free-slip)</td>
+<td>0.00087</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_walls</td>
+<td>entropy mode between Closed walls: rate vs chi k^2</td>
+<td>0.00148</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_walls</td>
+<td>total energy conserved (insulating walls)</td>
+<td>2.91e-14</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_wb_rest</td>
+<td>diffusion_wb_rest: max |v|/cs</td>
+<td>2.04e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_wb_rest</td>
+<td>diffusion_wb_tjump: max |v|/cs</td>
+<td>2.58e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_wb_rest</td>
+<td>diffusion_wb_pointmass_iso: max |v|/cs</td>
+<td>1.04e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_wb_rest</td>
+<td>diffusion_wb_smr: max |v|/cs</td>
+<td>5.09e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_wb_rest</td>
+<td>diffusion_wb_amr: max |v|/cs</td>
+<td>1.69e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_wb_rest</td>
+<td>diffusion_wb_amr: nothing refined (max level)</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_integrators</td>
+<td>shear decay rate vs exp(-nu k^2 t) (euler)</td>
+<td>0.00087</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_integrators</td>
+<td>shear decay rate vs exp(-nu k^2 t) (rk2)</td>
+<td>0.00087</td>
+<td>&lt; 5e-3 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_rate</td>
+<td>drag rate at alpha dt ~ 1 vs alpha (RKL2 accuracy limit ~6%)</td>
+<td>0.0333</td>
+<td>&lt; 0.1 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_rate</td>
+<td>order in time of the drag rate</td>
+<td>2.18</td>
+<td>&gt;= 1.8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_stiff</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_stiff</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_stiff</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_stiff</td>
+<td>snapshots written</td>
+<td>11</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_stiff</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_stiff</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_stiff</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_stiff</td>
+<td>momentum damped: |Px(end)/Px(0)|</td>
+<td>5.82e-13</td>
+<td>&lt; 1e-6</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_stiff</td>
+<td>snapshots with negative Px (sign oscillation)</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_kolmogorov</td>
+<td>exit code</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_kolmogorov</td>
+<td>no INVALID/ERROR in log</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_kolmogorov</td>
+<td>no unused-parameter warnings</td>
+<td>0</td>
+<td>= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_kolmogorov</td>
+<td>snapshots written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_kolmogorov</td>
+<td>all values finite</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_kolmogorov</td>
+<td>min density</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_kolmogorov</td>
+<td>min pressure</td>
+<td>1</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>sts_drag_kolmogorov</td>
+<td>laminar amplitude vs F/(nu k^2 + alpha) (rkl2)</td>
+<td>0.000634</td>
+<td>&lt; 1e-3 (relative)</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="cooling">Cooling</h2>
+<p>Exact cooling [Townsend2009] with the rate of Equation (5),
+integrated exactly for power laws, a temperature floor and a broken law.
+The time-step and the Strang splitting order [Strang1968] are checked,
+and the energy budget equals the integrated radiated energy.</p>
+<figure>
+<img src="figures/validation/F4_cooling.png" alt="F4: F4_cooling" />
+<figcaption aria-hidden="true">F4: F4_cooling</figcaption>
+</figure>
+<p>Tests: 7, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>cool_powerlaw</td>
+<td>T after every step vs exact (alpha 0.5)</td>
+<td>5.11e-15</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>never below the floor (alpha 0.5)</td>
+<td>0</td>
+<td>&lt; 1e-14 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>uniform: spread of T (alpha 0.5)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>largest step / cooling time at its end (alpha 0.5)</td>
+<td>21.7</td>
+<td>&gt; 3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>T after every step vs exact (alpha 1)</td>
+<td>6.77e-15</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>never below the floor (alpha 1)</td>
+<td>0</td>
+<td>&lt; 1e-14 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>uniform: spread of T (alpha 1)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>largest step / cooling time at its end (alpha 1)</td>
+<td>16.2</td>
+<td>&gt; 3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>T after every step vs exact (alpha -1)</td>
+<td>3.24e-13</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>never below the floor (alpha -1)</td>
+<td>0</td>
+<td>&lt; 1e-14 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>uniform: spread of T (alpha -1)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_powerlaw</td>
+<td>largest step / cooling time at its end (alpha -1)</td>
+<td>5.99</td>
+<td>&gt; 3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_floor</td>
+<td>T after every step vs exact (alpha 0.5)</td>
+<td>3.02e-14</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_floor</td>
+<td>never below the floor (alpha 0.5)</td>
+<td>0</td>
+<td>&lt; 1e-14 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_floor</td>
+<td>uniform: spread of T (alpha 0.5)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_floor</td>
+<td>steps after the floor is reached</td>
+<td>2</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_floor</td>
+<td>exactly at the floor after</td>
+<td>3.77e-15</td>
+<td>&lt; 1e-14 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_broken</td>
+<td>T after every step vs exact (broken)</td>
+<td>1.24e-14</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_broken</td>
+<td>never below the floor (broken)</td>
+<td>0</td>
+<td>&lt; 1e-14 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_broken</td>
+<td>uniform: spread of T (broken)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_dt_independent</td>
+<td>final T, cfl 0.1 vs cfl 0.4</td>
+<td>6.77e-15</td>
+<td>&lt; 1e-12 (relative)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_strang_order</td>
+<td>steady T vs T* = 1 (cfl 0.4)</td>
+<td>0.00348</td>
+<td>&lt; 1e-2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_strang_order</td>
+<td>order in time of the splitting error</td>
+<td>1.96</td>
+<td>&gt;= 1.8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_budget</td>
+<td>mass conservation</td>
+<td>9.33e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_budget</td>
+<td>energy lost vs integrated Q_rad (relative to E)</td>
+<td>3.67e-15</td>
+<td>&lt; 1e-10</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_budget</td>
+<td>energy radiated / E</td>
+<td>0.0601</td>
+<td>&gt; 1e-2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_budget</td>
+<td>refined blocks present</td>
+<td>1</td>
+<td>&gt;= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_wb_floor</td>
+<td>cool_wb_floor: max |v|/cs</td>
+<td>2.33e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>cool_wb_floor</td>
+<td>diffusion_wb_amr: max |v|/cs</td>
+<td>1.56e-15</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="scalars">Scalars</h2>
+<p>Passive scalars: advection of a profile at second order, consistency
+with the density, conservation of the scalar mass, and well-balancing
+with diffusion.</p>
+<p>Tests: 5, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>scalar_advect</td>
+<td>L1 error after one period, N = 128</td>
+<td>0.000633</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_advect</td>
+<td>order of convergence (L1, N 64 -&gt; 128)</td>
+<td>2.01</td>
+<td>&gt;= 1.8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_consistency</td>
+<td>scalar_consistency: max |s - 1|</td>
+<td>0</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_consistency</td>
+<td>sod_smr: max |s - 1|</td>
+<td>0</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_consistency</td>
+<td>wb_amr_pulse_far: max |s - 1|</td>
+<td>4.44e-16</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_consistency</td>
+<td>contact_primitive: max |s - 1|</td>
+<td>0</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_consistency</td>
+<td>cond_pl_wb_blast_amr: max |s - 1|</td>
+<td>8.88e-15</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_consistency</td>
+<td>visc_shear_decay: max |s - 1|</td>
+<td>0</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_conservation</td>
+<td>total rho s conserved (SMR)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_conservation</td>
+<td>snapshots with level boundaries (SMR)</td>
+<td>5</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_conservation</td>
+<td>total rho s conserved (AMR, Sod)</td>
+<td>2.22e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_conservation</td>
+<td>snapshots with level boundaries (AMR, Sod)</td>
+<td>6</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_wb</td>
+<td>at rest: max |v|/cs</td>
+<td>3.36e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_wb</td>
+<td>scalar unchanged (max |ds|)</td>
+<td>5.55e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_contact</td>
+<td>min s (no undershoot)</td>
+<td>0</td>
+<td>&gt; -1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_contact</td>
+<td>max s (no overshoot)</td>
+<td>1</td>
+<td>&lt; 1 + 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>scalar_contact</td>
+<td>the step moved (mean s grew)</td>
+<td>0.489</td>
+<td>&gt; 0.1</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="dual">Dual</h2>
+<p>Dual energy [Bryan1995]: cold compression keeps the entropy variable
+exact where the total energy is dominated by kinetic energy (Equation
+(8)); the shock detector switches back to the energy-based pressure at
+shocks.</p>
+<figure>
+<img src="figures/validation/F5_dual_cold_compress.png"
+alt="F5: F5_dual_cold_compress" />
+<figcaption aria-hidden="true">F5: F5_dual_cold_compress</figcaption>
+</figure>
+<p>Tests: 16, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>dual_cold_compress</td>
+<td>max |K/K0 - 1| (all snapshots)</td>
+<td>5.84e-10</td>
+<td>&lt; 1e-8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cold_compress</td>
+<td>pressure used = pressure from K (all cells, all snapshots)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cold_compress</td>
+<td>pressure from E: max |p_E/p_K - 1| (why dual energy)</td>
+<td>2.35e+04</td>
+<td>&gt; 100</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cold_compress</td>
+<td>density vs exact pressureless collapse (L1, relative)</td>
+<td>0.00234</td>
+<td>&lt; 5e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cold_compress</td>
+<td>dual_select energy: used pressure at the stagnation point / p_K -
+1</td>
+<td>4.22e+04</td>
+<td>&gt; 10</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_conservation</td>
+<td>mass conserved (max relative change)</td>
+<td>8.88e-16</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_conservation</td>
+<td>total energy E conserved (max relative change)</td>
+<td>1.33e-15</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_conservation</td>
+<td>sum rho K conserved (no reset in the smooth flow)</td>
+<td>0</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_eta0_identical</td>
+<td>sod_smr: rho, m, E bit-identical to dual off</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_eta0_identical</td>
+<td>dual_streams: rho, m, E bit-identical to dual off</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_collide</td>
+<td>post-shock density vs Rankine-Hugoniot (plateau mean)</td>
+<td>9.9e-05</td>
+<td>&lt; 1e-2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_collide</td>
+<td>post-shock temperature (max over the plateau)</td>
+<td>0.00127</td>
+<td>&lt; 1e-2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_collide</td>
+<td>upstream temperature unchanged</td>
+<td>6.55e-12</td>
+<td>&lt; 1e-6</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_streams</td>
+<td>slab density vs the pressure-from-E run</td>
+<td>1.05e-05</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_streams</td>
+<td>slab temperature vs the pressure-from-E run</td>
+<td>3.96e-06</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_streams</td>
+<td>slab density and temperature vs Rankine-Hugoniot</td>
+<td>0.0582</td>
+<td>&lt; 0.1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_streams</td>
+<td>without the shock detector (eta2 only): slab T / T of the E run</td>
+<td>9.03e-06</td>
+<td>&lt; 0.5</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_amr</td>
+<td>finest level reached</td>
+<td>2</td>
+<td>= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_amr</td>
+<td>max |K/K0 - 1| (all snapshots, all levels)</td>
+<td>6.03e-10</td>
+<td>&lt; 1e-8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_amr</td>
+<td>sum rho K conserved across regrids</td>
+<td>1.11e-16</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_amr</td>
+<td>total energy E conserved across regrids</td>
+<td>8.88e-16</td>
+<td>&lt; 1e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_amr</td>
+<td>runs on through shock formation at the caustic (t = 0.14)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_wb_amr_pulse_far</td>
+<td>rho, m, E bit-identical to dual off</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_wb_amr_pulse_far</td>
+<td>K carried through the regrids: max |K/K_E - 1|</td>
+<td>2.06e-05</td>
+<td>&lt; 1e-4</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_wb_amr_pulse_far</td>
+<td>finest level reached</td>
+<td>2</td>
+<td>= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_wb_amr_pulse</td>
+<td>rho, m, E bit-identical to dual off</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_wb_amr_pulse</td>
+<td>K carried through the regrids: max |K/K_E - 1|</td>
+<td>2.04e-05</td>
+<td>&lt; 1e-4</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_wb_amr_pulse</td>
+<td>finest level reached</td>
+<td>2</td>
+<td>= 2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_block_consistency</td>
+<td>mass conserved, 16 blocks (max relative change)</td>
+<td>3.33e-16</td>
+<td>&lt; 1e-14</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_block_consistency</td>
+<td>total energy E conserved, 16 blocks (max relative change)</td>
+<td>4.44e-16</td>
+<td>&lt; 1e-14</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_block_consistency</td>
+<td>16 blocks vs one block: every cell bit-identical (rho, m, E, rho
+K)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_cold</td>
+<td>T from K vs exact, every snapshot (alpha 0.5)</td>
+<td>5.66e-15</td>
+<td>&lt; 1e-10</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_cold</td>
+<td>E lost = integrated Q_rad, relative to E_th (alpha 0.5)</td>
+<td>6.4e-12</td>
+<td>&lt; 1e-9</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_cold</td>
+<td>T from K vs exact, every snapshot (alpha 1)</td>
+<td>2.33e-13</td>
+<td>&lt; 1e-10</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_cold</td>
+<td>E lost = integrated Q_rad, relative to E_th (alpha 1)</td>
+<td>1.16e-11</td>
+<td>&lt; 1e-9</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_cold</td>
+<td>T from K vs exact, every snapshot (alpha -1)</td>
+<td>2.3e-11</td>
+<td>&lt; 1e-10</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_cold</td>
+<td>E lost = integrated Q_rad, relative to E_th (alpha -1)</td>
+<td>1.16e-12</td>
+<td>&lt; 1e-9</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_warm</td>
+<td>T from E vs exact, every snapshot (alpha 0.5)</td>
+<td>6.66e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_warm</td>
+<td>K = K_E, every snapshot (alpha 0.5)</td>
+<td>6.66e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_warm</td>
+<td>T from E vs exact, every snapshot (alpha 1)</td>
+<td>1.78e-13</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_warm</td>
+<td>K = K_E, every snapshot (alpha 1)</td>
+<td>2.33e-13</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_warm</td>
+<td>T from E vs exact, every snapshot (alpha -1)</td>
+<td>3.19e-13</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cool_warm</td>
+<td>K = K_E, every snapshot (alpha -1)</td>
+<td>2.22e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cond_moving</td>
+<td>T from K vs the pressure-from-E run (constant chi)</td>
+<td>5e-06</td>
+<td>&lt; 1e-4</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cond_moving</td>
+<td>cells using K at the end (constant chi)</td>
+<td>4096</td>
+<td>= 4096</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cond_moving</td>
+<td>T from K vs the pressure-from-E run (power law)</td>
+<td>6.19e-07</td>
+<td>&lt; 1e-4</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cond_moving</td>
+<td>cells using K at the end (power law)</td>
+<td>4096</td>
+<td>= 4096</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_cond_moving</td>
+<td>cold collapse with conduction: max |K/K0 - 1| (T from K, not E’s
+noise)</td>
+<td>0.00724</td>
+<td>&lt; 0.05</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_visc_heating</td>
+<td>thermal energy from K gained / kinetic energy lost - 1 (every
+snapshot)</td>
+<td>7.38e-05</td>
+<td>&lt; 1e-3</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_visc_heating</td>
+<td>first snapshot: cells still using K</td>
+<td>576</td>
+<td>&gt; 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_visc_heating</td>
+<td>first snapshot, cells using K: max |p_K/p_E - 1|</td>
+<td>6.66e-16</td>
+<td>&lt; 1e-2</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_khi_shear</td>
+<td>thermal energy used / thermal energy in E (min over snapshots)</td>
+<td>0.964</td>
+<td>&gt; 0.95</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_hooks</td>
+<td>no resets, K followed cooling hook, RKL2 heating, drag: max |K/K_E -
+1|</td>
+<td>7.72e-10</td>
+<td>&lt; 1e-8</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_wb_cool</td>
+<td>rho, m, E bit-identical to dual off (cooling, RKL2 viscosity and
+conduction)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>dual_wb_cool</td>
+<td>K = K_E</td>
+<td>6.66e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="invalid">Invalid</h2>
+<p>Invalid input of the thermal modules: the code must stop with a
+non-zero exit code and a ‘Parameter error’ message.</p>
+<p>Tests: 8, failed: none.</p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>test</th>
+<th>check</th>
+<th>value</th>
+<th>need</th>
+<th>pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>invalid_kolmogorov</td>
+<td>non-zero exit code</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_kolmogorov</td>
+<td>‘Parameter error’ message</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_hist_interval</td>
+<td>non-zero exit code</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_hist_interval</td>
+<td>‘Parameter error’ message</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sts</td>
+<td>non-zero exit code (diffusion_integrator rk4)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sts</td>
+<td>‘Parameter error’ (diffusion_integrator rk4)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sts</td>
+<td>non-zero exit code (viscosity_nu 0.01 diffusion_integrator rkl2
+sts_max_stages 1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sts</td>
+<td>‘Parameter error’ (viscosity_nu 0.01 diffusion_integrator rkl2
+sts_max_stages 1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sts</td>
+<td>non-zero exit code (diffusion_integrator rkl2)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sts</td>
+<td>‘Parameter error’ (diffusion_integrator rkl2)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cond</td>
+<td>non-zero exit code (conduction_kappa -1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cond</td>
+<td>‘Parameter error’ (conduction_kappa -1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cond</td>
+<td>non-zero exit code (conduction_kappa 0.1 conduction_n -1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cond</td>
+<td>‘Parameter error’ (conduction_kappa 0.1 conduction_n -1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cond</td>
+<td>non-zero exit code (conduction_kappa 0.1 conduction_chi 0.1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cond</td>
+<td>‘Parameter error’ (conduction_kappa 0.1 conduction_chi 0.1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sat</td>
+<td>non-zero exit code (conduction_sat -1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sat</td>
+<td>‘Parameter error’ (conduction_sat -1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sat</td>
+<td>non-zero exit code (conduction_kappa 0 conduction_sat 1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_sat</td>
+<td>‘Parameter error’ (conduction_kappa 0 conduction_sat 1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cool</td>
+<td>non-zero exit code (cool_lambda0 -1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cool</td>
+<td>‘Parameter error’ (cool_lambda0 -1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cool</td>
+<td>non-zero exit code (cool_lambda0 1 cool_tbreak 0.05 cool_alpha2
+1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cool</td>
+<td>‘Parameter error’ (cool_lambda0 1 cool_tbreak 0.05 cool_alpha2
+1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cool</td>
+<td>non-zero exit code (cool_lambda0 1 cool_tfloor 0)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_cool</td>
+<td>‘Parameter error’ (cool_lambda0 1 cool_tfloor 0)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_scalar</td>
+<td>non-zero exit code (passive_scalars -1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_scalar</td>
+<td>‘Parameter error’ (passive_scalars -1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_scalar</td>
+<td>non-zero exit code (passive_scalars 4)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_scalar</td>
+<td>‘Parameter error’ (passive_scalars 4)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_scalar</td>
+<td>non-zero exit code (passive_scalars 1 scalar_profile spiral)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_scalar</td>
+<td>‘Parameter error’ (passive_scalars 1 scalar_profile spiral)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (dual_eta1 -0.1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (dual_eta1 -0.1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: dual_eta1 1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: dual_eta1 1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: dual_eta2 0)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: dual_eta2 0)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: dual_eta2 1.5)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: dual_eta2 1.5)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: dual_shock -1)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: dual_shock -1)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: dual_select pressure)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: dual_select pressure)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: dual_energy 2)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: dual_energy 2)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: reconstruct conserved)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: reconstruct conserved)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: passive_scalars 3)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: passive_scalars 3)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: viscosity_nu 0.01)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: viscosity_nu 0.01)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>non-zero exit code (invalid_dual: conduction_chi 0.01)</td>
+<td>1</td>
+<td>!= 0</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>‘Parameter error’ (invalid_dual: conduction_chi 0.01)</td>
+<td>1</td>
+<td>= 1</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>2 passive scalars, dual energy: mass conserved (first to last)</td>
+<td>4.44e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>2 passive scalars, dual energy: total energy E conserved (first to
+last)</td>
+<td>2.22e-16</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>cooling, viscosity, rkl2, dual energy: mass conserved (first to
+last)</td>
+<td>0</td>
+<td>&lt; 1e-12</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>invalid_dual</td>
+<td>cooling, viscosity, rkl2, dual energy: frames written</td>
+<td>3</td>
+<td>&gt;= 2</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="figure-consistency">Figure consistency</h2>
+<p>Each figure recomputes one scalar from its run outputs, with the
+formula of the test, and it must match the JSON value to 1e-10 relative
+(1e-14 absolute below 1e-12).</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr>
+<th>figure</th>
+<th>test</th>
+<th>check</th>
+<th>script</th>
+<th>JSON</th>
+<th>match</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>F1</td>
+<td>visc_shear_decay</td>
+<td>shear decay rate vs exp(-nu k^2 t)</td>
+<td>8.033950e-04</td>
+<td>0.000803</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F1</td>
+<td>sts_shear_decay</td>
+<td>decay rate vs exact (rkl2)</td>
+<td>8.703505e-04</td>
+<td>0.00087</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F1</td>
+<td>cond_entropy_mode</td>
+<td>entropy-mode decay rate vs exp(-chi k^2 t)</td>
+<td>1.298421e-03</td>
+<td>0.0013</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F1</td>
+<td>sts_entropy_mode</td>
+<td>decay rate vs exact (rkl2)</td>
+<td>1.477568e-03</td>
+<td>0.00148</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F2</td>
+<td>visc_convergence</td>
+<td>diffusive decay rate at N = 64 vs exact</td>
+<td>1.968053e-03</td>
+<td>0.00197</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F2</td>
+<td>cond_convergence</td>
+<td>diffusive decay rate at N = 64 vs exact</td>
+<td>5.829588e-04</td>
+<td>0.000583</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F2</td>
+<td>scalar_advect</td>
+<td>L1 error after one period, N = 128</td>
+<td>6.328774e-04</td>
+<td>0.000633</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F2</td>
+<td>sts_time_convergence</td>
+<td>order in time of the decay rate (RKL2)</td>
+<td>1.845730e+00</td>
+<td>1.85</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F3</td>
+<td>cond_pl_steady</td>
+<td>steady T vs exact (T^(n + 1) linear), Ny = 64</td>
+<td>2.271482e-05</td>
+<td>2.27e-05</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F3</td>
+<td>cond_sat_steady</td>
+<td>steady T vs exact saturated profile, Ny = 64</td>
+<td>2.384757e-05</td>
+<td>2.38e-05</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F4</td>
+<td>cool_powerlaw</td>
+<td>T after every step vs exact (alpha 0.5)</td>
+<td>5.107026e-15</td>
+<td>5.11e-15</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F4</td>
+<td>cool_powerlaw</td>
+<td>T after every step vs exact (alpha 1)</td>
+<td>6.772360e-15</td>
+<td>6.77e-15</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F4</td>
+<td>cool_powerlaw</td>
+<td>T after every step vs exact (alpha -1)</td>
+<td>3.239631e-13</td>
+<td>3.24e-13</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F4</td>
+<td>cool_broken</td>
+<td>T after every step vs exact (broken)</td>
+<td>1.243450e-14</td>
+<td>1.24e-14</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F4</td>
+<td>cool_floor</td>
+<td>T after every step vs exact (alpha 0.5)</td>
+<td>3.019807e-14</td>
+<td>3.02e-14</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F5</td>
+<td>dual_cold_compress</td>
+<td>max |K/K0 - 1| (all snapshots)</td>
+<td>5.838674e-10</td>
+<td>5.84e-10</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F5</td>
+<td>dual_cold_compress</td>
+<td>density vs exact pressureless collapse (L1, relative)</td>
+<td>2.337095e-03</td>
+<td>0.00234</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F6</td>
+<td>kol_laminar_transient</td>
+<td>amplitude vs U (1 - exp(-(nu k^2 + alpha) t)), all snapshots</td>
+<td>2.651555e-04</td>
+<td>0.000265</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F6</td>
+<td>kol_laminar_steady</td>
+<td>amplitude vs the laminar U = F/(nu k^2 + alpha)</td>
+<td>6.335785e-04</td>
+<td>0.000634</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F7</td>
+<td>diffusion_wb_rest</td>
+<td>max |v|/cs</td>
+<td>2.327702e-15</td>
+<td>2.33e-15</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F7</td>
+<td>sts_wb_rest</td>
+<td>diffusion_wb_rest: max |v|/cs</td>
+<td>2.040320e-15</td>
+<td>2.04e-15</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F8</td>
+<td>hist_shear_decay</td>
+<td>|eps_num/dE_kin| vs the stencil difference (k dy)^2/4</td>
+<td>9.986278e-01</td>
+<td>0.999</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>F8</td>
+<td>hist_kolmogorov_eps</td>
+<td>settled state: eps_num rate / forcing power</td>
+<td>1.312833e-01</td>
+<td>0.131</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="references">References</h2>
+<p>[Spitzer1962] Spitzer, L. (1962), Physics of Fully Ionized Gases,
+Interscience (book).</p>
+<p>[Cowie1977] Cowie, L. L. &amp; McKee, C. F. (1977), The evaporation
+of spherical clouds in a hot gas. I. Classical and saturated mass loss
+rates, ApJ 211, 135. doi:10.1086/154911</p>
+<p>[Brueggen2023] Brüggen, M., Scannapieco, E. &amp; Grete, P. (2023),
+The Launching of Cold Clouds by Galaxy Outflows. V. The Role of
+Anisotropic Thermal Conduction, ApJ 951, 113.
+doi:10.3847/1538-4357/acd63e</p>
+<p>[Townsend2009] Townsend, R. H. D. (2009), An Exact Integration Scheme
+for Radiative Cooling in Hydrodynamical Simulations, ApJS 181, 391.
+doi:10.1088/0067-0049/181/2/391</p>
+<p>[Meyer2014] Meyer, C. D., Balsara, D. S. &amp; Aslam, T. D. (2014), A
+stabilized Runge-Kutta-Legendre method for explicit super-time-stepping
+of parabolic and mixed equations, J. Comput. Phys. 257, 594.
+doi:10.1016/j.jcp.2013.08.021</p>
+<p>[Bryan1995] Bryan, G. L., Norman, M. L., Stone, J. M., Cen, R. &amp;
+Ostriker, J. P. (1995), A piecewise parabolic method for cosmological
+hydrodynamics, Comput. Phys. Commun. 89, 149.
+doi:10.1016/0010-4655(94)00191-4</p>
+<p>[Strang1968] Strang, G. (1968), On the Construction and Comparison of
+Difference Schemes, SIAM J. Numer. Anal. 5, 506. doi:10.1137/0705041</p>
+</body>
+</html>

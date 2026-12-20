@@ -1,0 +1,4 @@
+Output directory: invalid_kolmogorov_out
+Active leaf blocks created: 4
+
+[ERROR] Parameter error: kol_drag, kol_cool_tau, kol_noise must be >= 0, kol_T0 > 0, kol_n >= 1

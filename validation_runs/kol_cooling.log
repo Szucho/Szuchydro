@@ -1,0 +1,20 @@
+Output directory: kol_cooling_out
+Active leaf blocks created: 4
+
+[----------------------------------------]   0%  t=0.000  step 0
+[#############################-----------]  74%  t=0.003  step 1
+[########################################] 100%  t=0.004  step 2
+Simulation completed in 2 steps!
+Output saved to kol_cooling_out/grid.bin
+  Initial Mass M(t=0)      = 1.000000000000e+00
+  Final Mass M(t=tf)       = 1.000000000000e+00
+  Domain Drop |M0 - Mf|    = 0.000000000000e+00
+  Net Boundary Loss (Flux) = 0.000000000000e+00
+  Mass Discrepancy         = 0.000000000000e+00
+
+  Initial Energy E(t=0)    = 5.000000000000e+00
+  Final Energy E(t=tf)     = 2.545789097222e+00
+  Domain Drop |E0 - Ef|    = 2.454210902778e+00
+  Net Boundary Loss (Flux) = 0.000000000000e+00
+  Energy Discrepancy       = 2.454210902778e+00
+RUNTIME: 1.002886000000e-03 seconds.
